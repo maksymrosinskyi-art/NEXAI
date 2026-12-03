@@ -11,3 +11,21 @@ binding = "DB"
 database_name = "nexai-db"
 database_id = "cf8a1d41-2b34-4074-b044-e75db496cea7"
 migrations_dir = "migrations"
+
+[observability]
+enabled = true
+head_sampling_rate = 1
+
+[observability.logs]
+enabled = true
+head_sampling_rate = 1
+invocation_logs = true
+persist = true
+
+[observability.traces]
+enabled = false
+head_sampling_rate = 1
+persist = true
+
+[observability.logs.invocation_logs]
+enabled = true
