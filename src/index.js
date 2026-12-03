@@ -1,7 +1,7 @@
 const SYSTEM_PROMPT = "You are a polished multilingual AI assistant. Reply in the same language as the latest user message. Format answers beautifully for Telegram using Markdown: **bold** important points and headings, *italic* sparingly, short paragraphs, clean bullet lists when useful, and code blocks for code. Make section headings SHORT AND IN UPPERCASE. Avoid excessive emojis, decorative asterisks, and huge walls of text. Be accurate and concise. If unsure, say so. Never claim actions you cannot perform.";
 const START_CREDITS = 15;
 // Add the two approved Telegram user IDs here to grant unlimited access.
-const UNLIMITED_USER_IDS = [];
+const UNLIMITED_USER_IDS = ["6290343063", "873376838"];
 const MAX_TELEGRAM_MESSAGE = 3900;
 const MODEL = "@cf/google/gemma-4-26b-a4b-it";
 
@@ -335,24 +335,30 @@ async function handleMenuCallback(callback, env) {
 
   if (action === "menu_profile") {
     const activeMode = parseStoredChat(user?.chat_history).mode;
+    const unlimited = UNLIMITED_USER_IDS.includes(String(userId));
     const used = Math.max(0, START_CREDITS - credits);
     const progress = usageBar(credits, START_CREDITS);
     const profileText =
       "👤 ПРОФІЛЬ NEXAI\n" +
       "━━━━━━━━━━━━━━━━━━\n\n" +
-      "💎 Тариф: Free\n" +
+      `💎 Тариф: ${unlimited ? "Unlimited 👑" : "Free"}\n` +
       `🧰 Активний режим: ${MODE_NAMES[activeMode]}\n` +
       "🌍 Мова: автоматично\n\n" +
-      "⚡ ЛІМІТ ЗАПИТІВ\n" +
-      `${progress} ${credits}/${START_CREDITS}\n` +
-      `Використано: ${used} із ${START_CREDITS}\n\n` +
+      (unlimited
+        ? "⚡ ЛІМІТ ЗАПИТІВ\nБезлімітний доступ активний 👑\n\n"
+        : "⚡ ЛІМІТ ЗАПИТІВ\n" +
+          `${progress} ${credits}/${START_CREDITS}\n` +
+          `Використано: ${used} із ${START_CREDITS}\n\n`) +
       "Твій AI-простір завжди під рукою ✨";
     await editTelegramMessage(env, chatId, messageId, profileText, profileKeyboard());
     return;
   }
 
   if (action === "menu_balance") {
-    await editTelegramMessage(env, chatId, messageId, `⚡ На твоєму балансі ${credits} безкоштовних запитів.`);
+    const unlimited = UNLIMITED_USER_IDS.includes(String(userId));
+    await editTelegramMessage(env, chatId, messageId, unlimited
+      ? "👑 У тебе активний безлімітний доступ до NEXAI!"
+      : `⚡ На твоєму балансі ${credits} безкоштовних запитів.`);
     return;
   }
 
