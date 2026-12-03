@@ -290,8 +290,7 @@ async function handleMenuCallback(callback, env) {
 
   if (action === "tool_images") {
     await editTelegramMessage(env, chatId, messageId,
-      "🎨 Генерація зображень поки розробляється. Додамо її після підключення відповідної моделі.",
-      toolsMenuKeyboard());
+      "🎨 Генерація зображень поки розробляється. Додамо її після підключення відповідної моделі.");
     return;
   }
 
@@ -307,13 +306,12 @@ async function handleMenuCallback(callback, env) {
 
   if (action === "menu_profile") {
     await editTelegramMessage(env, chatId, messageId,
-      `👤 Твій профіль NEXAI\n\nСтатус: Free\nДоступно запитів: ${credits}\nМова: автоматичне визначення\n\nPremium-функції з'являться пізніше.`,
-      mainMenuKeyboard());
+      `👤 Твій профіль NEXAI\n\nСтатус: Free\nДоступно запитів: ${credits}\nМова: автоматичне визначення\n\nPremium-функції з'являться пізніше.`);
     return;
   }
 
   if (action === "menu_balance") {
-    await editTelegramMessage(env, chatId, messageId, `⚡ На твоєму балансі ${credits} безкоштовних запитів.`, mainMenuKeyboard());
+    await editTelegramMessage(env, chatId, messageId, `⚡ На твоєму балансі ${credits} безкоштовних запитів.`);
     return;
   }
 
@@ -322,21 +320,19 @@ async function handleMenuCallback(callback, env) {
     await env.DB.prepare(
       "UPDATE users SET chat_history = ?, updated_at = datetime('now') WHERE telegram_user_id = ?"
     ).bind(JSON.stringify({ mode: current.mode, messages: [] }), String(userId)).run();
-    await editTelegramMessage(env, chatId, messageId, "🧹 Історію діалогу очищено. Режим роботи збережено.", mainMenuKeyboard());
+    await editTelegramMessage(env, chatId, messageId, "🧹 Історію діалогу очищено. Режим роботи збережено.");
     return;
   }
 
   if (action === "menu_premium") {
     await editTelegramMessage(env, chatId, messageId,
-      "💎 NEXAI Premium\n\nПлатні тарифи ще готуються. Зараз ти можеш користуватися безкоштовними запитами. Ми повідомимо, коли Premium буде доступний.",
-      mainMenuKeyboard());
+      "💎 NEXAI Premium\n\nПлатні тарифи ще готуються. Зараз ти можеш користуватися безкоштовними запитами. Ми повідомимо, коли Premium буде доступний.");
     return;
   }
 
   if (action === "menu_help") {
     await editTelegramMessage(env, chatId, messageId,
-      "❓ Допомога\n\nНадсилай повідомлення звичайним текстом — NEXAI відповість тією ж мовою.\n/start або /menu — головне меню\n/reset — очистити історію\n/balance — баланс запитів.",
-      mainMenuKeyboard());
+      "❓ Допомога\n\nНадсилай повідомлення звичайним текстом — NEXAI відповість тією ж мовою.\n/start або /menu — головне меню\n/reset — очистити історію\n/balance — баланс запитів.");
     return;
   }
 
