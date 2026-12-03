@@ -4,6 +4,7 @@ const START_CREDITS = 15;
 const UNLIMITED_USER_IDS = ["6290343063", "873376838"];
 const MAX_TELEGRAM_MESSAGE = 3900;
 const MODEL = "@cf/google/gemma-4-26b-a4b-it";
+const IMAGE_MODEL = "@cf/black-forest-labs/flux-2-klein-4b";
 
 const MODE_PROMPTS = {
   general: "",
@@ -65,7 +66,12 @@ async function handleTelegramUpdate(update, env) {
   const telegramUserId = message?.from?.id;
   const userText = message?.text?.trim();
 
-  if (!chatId || !telegramUserId || !userText) return;
+  if (!chatId || !telegramUserId) return;
+  if (message?.photo?.length) {
+    await handleIncomingPhoto(message, env);
+    return;
+  }
+  if (!userText) return;
 
   if (userText === "/myid") {
     await sendTelegramMessage(env, chatId, `🆔 Твій Telegram ID: ${telegramUserId}\n\nНадішли цей номер адміністратору NEXAI, щоб отримати безлімітний доступ.`);
@@ -103,6 +109,18 @@ async function handleTelegramUpdate(update, env) {
       "UPDATE users SET chat_history = ?, updated_at = datetime('now') WHERE telegram_user_id = ?"
     ).bind(JSON.stringify({ mode: currentMode, messages: [] }), String(telegramUserId)).run();
     await sendTelegramMessage(env, chatId, "🧹 Контекст очищено. Можемо почати нову розмову.", mainMenuKeyboard());
+    return;
+  }
+
+  const pendingImageAction = await getPendingImageAction(env.DB, telegramUserId);
+  if (pendingImageAction?.type === "generate") {
+    await setPendingImageAction(env.DB, telegramUserId, null);
+    await processImageRequest(env, chatId, telegramUserId, userText, null);
+    return;
+  }
+  if (pendingImageAction?.type === "edit_prompt" && pendingImageAction.fileId) {
+    await setPendingImageAction(env.DB, telegramUserId, null);
+    await processImageRequest(env, chatId, telegramUserId, userText, pendingImageAction.fileId);
     return;
   }
 
@@ -151,6 +169,135 @@ async function handleTelegramUpdate(update, env) {
     console.error("Cloudflare AI error:", error?.stack || error);
     await sendTelegramMessage(env, chatId,
       "Не вдалося отримати відповідь від AI. Безкоштовний запит повернуто — спробуй ще раз пізніше.");
+  }
+}
+
+
+async function getPendingImageAction(db, telegramUserId) {
+  const row = await db.prepare("SELECT chat_history FROM users WHERE telegram_user_id = ?")
+    .bind(String(telegramUserId)).first();
+  try {
+    const stored = JSON.parse(row?.chat_history || "{}");
+    return !Array.isArray(stored) ? stored?.pendingImageAction || null : null;
+  } catch {
+    return null;
+  }
+}
+
+async function setPendingImageAction(db, telegramUserId, pendingImageAction) {
+  const row = await db.prepare("SELECT chat_history FROM users WHERE telegram_user_id = ?")
+    .bind(String(telegramUserId)).first();
+  const stored = parseStoredChat(row?.chat_history);
+  await db.prepare(
+    "UPDATE users SET chat_history = ?, updated_at = datetime('now') WHERE telegram_user_id = ?"
+  ).bind(JSON.stringify({
+    mode: stored.mode,
+    messages: stored.messages,
+    pendingImageAction: pendingImageAction || null,
+  }), String(telegramUserId)).run();
+}
+
+async function handleIncomingPhoto(message, env) {
+  const chatId = message.chat.id;
+  const userId = message.from?.id;
+  if (!userId) return;
+  const pending = await getPendingImageAction(env.DB, userId);
+  if (pending?.type !== "await_photo") {
+    await sendTelegramMessage(env, chatId,
+      "Щоб відредагувати фото, спочатку відкрий 🧰 AI-інструменти → 🖼️ Редактор фото.");
+    return;
+  }
+  const photos = message.photo || [];
+  const smallest = photos[0];
+  if (!smallest?.file_id) {
+    await sendTelegramMessage(env, chatId, "Не вдалося прочитати фото. Спробуй надіслати його ще раз.");
+    return;
+  }
+  await setPendingImageAction(env.DB, userId, { type: "edit_prompt", fileId: smallest.file_id });
+  await sendTelegramMessage(env, chatId,
+    "Фото отримано! 📸\\n\\nТепер напиши, що саме змінити. Наприклад: «Заміни фон на нічне місто, залишивши людину без змін».");
+}
+
+async function processImageRequest(env, chatId, telegramUserId, prompt, sourceFileId) {
+  await ensureUser(env.DB, telegramUserId);
+  const unlimited = UNLIMITED_USER_IDS.includes(String(telegramUserId));
+  let charged = false;
+  if (!unlimited) {
+    const debit = await env.DB.prepare(
+      "UPDATE users SET credits = credits - 1, updated_at = datetime('now') WHERE telegram_user_id = ? AND credits > 0 RETURNING credits"
+    ).bind(String(telegramUserId)).all();
+    if (!debit.results?.length) {
+      await sendTelegramMessage(env, chatId, "Безкоштовні запити закінчилися. Для генерації фото потрібен доступний запит.");
+      return;
+    }
+    charged = true;
+  }
+
+  try {
+    await sendTelegramMessage(env, chatId, sourceFileId ? "🖼️ Редагую фото… Це може зайняти трохи часу." : "🎨 Створюю зображення… Це може зайняти трохи часу.");
+    let sourceImage = null;
+    if (sourceFileId) sourceImage = await downloadTelegramPhoto(env, sourceFileId);
+    const form = new FormData();
+    form.append("prompt", String(prompt).slice(0, 1800));
+    form.append("width", "1024");
+    form.append("height", "1024");
+    if (sourceImage) {
+      form.append("input_image_0", new Blob([sourceImage], { type: "image/jpeg" }), "source.jpg");
+    }
+    const serialized = new Response(form);
+    const result = await env.AI.run(IMAGE_MODEL, {
+      multipart: {
+        body: serialized.body,
+        contentType: serialized.headers.get("content-type"),
+      },
+    });
+    const output = result?.image ?? result?.result?.image;
+    if (!output) throw new Error("Image model returned no image data");
+    const bytes = typeof output === "string"
+      ? Uint8Array.from(atob(output), char => char.charCodeAt(0))
+      : output instanceof Uint8Array ? output : new Uint8Array(output);
+    await sendTelegramPhoto(env, chatId, bytes, sourceFileId ? "🖼️ Готово! Ось відредаговане фото." : "🎨 Готово! Ось твоє зображення.");
+  } catch (error) {
+    if (charged) {
+      await env.DB.prepare(
+        "UPDATE users SET credits = credits + 1, updated_at = datetime('now') WHERE telegram_user_id = ?"
+      ).bind(String(telegramUserId)).run();
+    }
+    console.error("NEXAI image error:", error?.stack || error);
+    await sendTelegramMessage(env, chatId,
+      "Не вдалося створити або відредагувати фото. Якщо запит було списано, я повернув його на баланс. Спробуй інший опис або фото меншого розміру.");
+  }
+}
+
+async function downloadTelegramPhoto(env, fileId) {
+  const fileResponse = await fetch(
+    `https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/getFile?file_id=${encodeURIComponent(fileId)}`
+  );
+  if (!fileResponse.ok) throw new Error("Telegram getFile failed");
+  const fileData = await fileResponse.json();
+  const filePath = fileData?.result?.file_path;
+  if (!filePath) throw new Error("Telegram did not return a photo path");
+  const imageResponse = await fetch(
+    `https://api.telegram.org/file/bot${env.TELEGRAM_BOT_TOKEN}/${filePath}`
+  );
+  if (!imageResponse.ok) throw new Error("Telegram photo download failed");
+  const bytes = new Uint8Array(await imageResponse.arrayBuffer());
+  if (bytes.byteLength > 8 * 1024 * 1024) throw new Error("Photo is too large for editing");
+  return bytes;
+}
+
+async function sendTelegramPhoto(env, chatId, bytes, caption) {
+  const form = new FormData();
+  form.append("chat_id", String(chatId));
+  form.append("caption", caption);
+  form.append("photo", new Blob([bytes], { type: "image/png" }), "nexai.png");
+  const response = await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/sendPhoto`, {
+    method: "POST",
+    body: form,
+  });
+  if (!response.ok) {
+    const detail = await response.text();
+    throw new Error(`Telegram sendPhoto failed: ${response.status} ${detail}`);
   }
 }
 
@@ -263,7 +410,8 @@ function toolsMenuKeyboard() {
       [{ text: "💡 Генератор ідей", callback_data: "mode_ideas" }],
       [{ text: "💻 Програмування", callback_data: "mode_coding" }],
       [{ text: "📚 Навчання", callback_data: "mode_learning" }],
-      [{ text: "🎨 Генерація зображень — скоро", callback_data: "tool_images" }],
+      [{ text: "🎨 Генератор фото", callback_data: "image_generate" }],
+      [{ text: "🖼️ Редактор фото", callback_data: "image_edit" }],
       [{ text: "💬 Звичайний чат", callback_data: "mode_general" }],
       [{ text: "↩️ Головне меню", callback_data: "menu_home" }],
     ],
@@ -317,9 +465,17 @@ async function handleMenuCallback(callback, env) {
     return;
   }
 
-  if (action === "tool_images") {
+  if (action === "image_generate") {
+    await setPendingImageAction(env.DB, userId, { type: "generate" });
     await editTelegramMessage(env, chatId, messageId,
-      "🎨 Генерація зображень поки розробляється. Додамо її після підключення відповідної моделі.");
+      "🎨 ГЕНЕРАТОР ФОТО\\n\\nОпиши зображення, яке хочеш створити.\\n\\nНаприклад: «Фотореалістичний захід сонця над горами, кінематографічне освітлення».\\n\\nЩоб скасувати, напиши /menu.");
+    return;
+  }
+
+  if (action === "image_edit") {
+    await setPendingImageAction(env.DB, userId, { type: "await_photo" });
+    await editTelegramMessage(env, chatId, messageId,
+      "🖼️ РЕДАКТОР ФОТО\\n\\nНадішли фото, яке хочеш змінити. Після цього напишеш, що саме потрібно відредагувати.\\n\\nЩоб скасувати, напиши /menu.");
     return;
   }
 
