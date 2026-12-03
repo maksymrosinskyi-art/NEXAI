@@ -241,15 +241,17 @@ function toolsMenuKeyboard() {
   };
 }
 
-async function sendMainMenu(env, chatId, credits) {
-  const text =
-    "✨ N E X A I\n" +
+function mainMenuText(credits) {
+  return "✨ N E X A I\n" +
     "Твій персональний AI-простір\n\n" +
     "Привіт! Я NEXAI — мультимовний AI-помічник. 🌍\n" +
     "Питай, створюй, перекладай та генеруй ідеї.\n\n" +
     `⚡ Безкоштовних запитів: ${credits}\n\n` +
     "Обери дію нижче або просто напиши мені повідомлення.";
-  await sendTelegramMessage(env, chatId, text, mainMenuKeyboard());
+}
+
+async function sendMainMenu(env, chatId, credits) {
+  await sendTelegramMessage(env, chatId, mainMenuText(credits), mainMenuKeyboard());
 }
 
 async function handleMenuCallback(callback, env) {
@@ -266,8 +268,8 @@ async function handleMenuCallback(callback, env) {
   const credits = user?.credits ?? 0;
 
   if (action === "menu_tools") {
-    await sendTelegramMessage(env, chatId,
-      "🧰 AI-інструменти\\n\\nОбери режим — він збережеться для наступних повідомлень.",
+    await editTelegramMessage(env, chatId, messageId,
+      "🧰 AI-інструменти\n\nОбери режим — він збережеться для наступних повідомлень.",
       toolsMenuKeyboard());
     return;
   }
@@ -282,19 +284,19 @@ async function handleMenuCallback(callback, env) {
     const confirmation = mode === "general"
       ? "💬 Увімкнено звичайний режим NEXAI."
       : MODE_NAMES[mode] + " увімкнено! Тепер просто надішли своє завдання.";
-    await sendTelegramMessage(env, chatId, confirmation, toolsMenuKeyboard());
+    await editTelegramMessage(env, chatId, messageId, confirmation);
     return;
   }
 
   if (action === "tool_images") {
-    await sendTelegramMessage(env, chatId,
+    await editTelegramMessage(env, chatId, messageId,
       "🎨 Генерація зображень поки розробляється. Додамо її після підключення відповідної моделі.",
       toolsMenuKeyboard());
     return;
   }
 
   if (action === "menu_home") {
-    await sendMainMenu(env, chatId, credits);
+    await editTelegramMessage(env, chatId, messageId, mainMenuText(credits), mainMenuKeyboard());
     return;
   }
 
@@ -311,7 +313,7 @@ async function handleMenuCallback(callback, env) {
   }
 
   if (action === "menu_balance") {
-    await sendTelegramMessage(env, chatId, `⚡ На твоєму балансі ${credits} безкоштовних запитів.`, mainMenuKeyboard());
+    await editTelegramMessage(env, chatId, messageId, `⚡ На твоєму балансі ${credits} безкоштовних запитів.`, mainMenuKeyboard());
     return;
   }
 
@@ -320,7 +322,7 @@ async function handleMenuCallback(callback, env) {
     await env.DB.prepare(
       "UPDATE users SET chat_history = ?, updated_at = datetime('now') WHERE telegram_user_id = ?"
     ).bind(JSON.stringify({ mode: current.mode, messages: [] }), String(userId)).run();
-    await sendTelegramMessage(env, chatId, "🧹 Історію діалогу очищено. Режим роботи збережено.", mainMenuKeyboard());
+    await editTelegramMessage(env, chatId, messageId, "🧹 Історію діалогу очищено. Режим роботи збережено.", mainMenuKeyboard());
     return;
   }
 
@@ -339,7 +341,32 @@ async function handleMenuCallback(callback, env) {
   }
 
   if (messageId) {
-    await sendTelegramMessage(env, chatId, "Обери потрібну дію в меню.", mainMenuKeyboard());
+    await editTelegramMessage(env, chatId, messageId, "Обери потрібну дію в меню.", mainMenuKeyboard());
+  }
+}
+
+async function editTelegramMessage(env, chatId, messageId, text, replyMarkup = null) {
+  if (!messageId) {
+    await sendTelegramMessage(env, chatId, text, replyMarkup);
+    return;
+  }
+  const payload = {
+    chat_id: chatId,
+    message_id: messageId,
+    text: String(text || "").slice(0, MAX_TELEGRAM_MESSAGE),
+    reply_markup: replyMarkup || { inline_keyboard: [] },
+  };
+  const response = await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/editMessageText`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!response.ok) {
+    const detail = await response.text();
+    // Telegram reports "message is not modified" when the same view is selected again.
+    if (!detail.includes("message is not modified")) {
+      throw new Error(`Telegram editMessageText failed: ${response.status} ${detail}`);
+    }
   }
 }
 
