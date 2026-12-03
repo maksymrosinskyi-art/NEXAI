@@ -204,11 +204,11 @@ function mainMenuKeyboard() {
 
 async function sendMainMenu(env, chatId, credits) {
   const text =
-    "✨ N E X A I\\n" +
-    "Твій персональний AI-простір\\n\\n" +
-    "Привіт! Я NEXAI — мультимовний AI-помічник. 🌍\\n" +
-    "Питай, створюй, перекладай та генеруй ідеї.\\n\\n" +
-    `⚡ Безкоштовних запитів: ${credits}\\n\\n` +
+    "✨ N E X A I\n" +
+    "Твій персональний AI-простір\n\n" +
+    "Привіт! Я NEXAI — мультимовний AI-помічник. 🌍\n" +
+    "Питай, створюй, перекладай та генеруй ідеї.\n\n" +
+    `⚡ Безкоштовних запитів: ${credits}\n\n` +
     "Обери дію нижче або просто напиши мені повідомлення.";
   await sendTelegramMessage(env, chatId, text, mainMenuKeyboard());
 }
@@ -233,7 +233,7 @@ async function handleMenuCallback(callback, env) {
 
   if (action === "menu_profile") {
     await sendTelegramMessage(env, chatId,
-      `👤 Твій профіль NEXAI\\n\\nСтатус: Free\\nДоступно запитів: ${credits}\\nМова: автоматичне визначення\\n\\nPremium-функції з'являться пізніше.`,
+      `👤 Твій профіль NEXAI\n\nСтатус: Free\nДоступно запитів: ${credits}\nМова: автоматичне визначення\n\nPremium-функції з'являться пізніше.`,
       mainMenuKeyboard());
     return;
   }
@@ -253,14 +253,14 @@ async function handleMenuCallback(callback, env) {
 
   if (action === "menu_premium") {
     await sendTelegramMessage(env, chatId,
-      "💎 NEXAI Premium\\n\\nПлатні тарифи ще готуються. Зараз ти можеш користуватися безкоштовними запитами. Ми повідомимо, коли Premium буде доступний.",
+      "💎 NEXAI Premium\n\nПлатні тарифи ще готуються. Зараз ти можеш користуватися безкоштовними запитами. Ми повідомимо, коли Premium буде доступний.",
       mainMenuKeyboard());
     return;
   }
 
   if (action === "menu_help") {
     await sendTelegramMessage(env, chatId,
-      "❓ Допомога\\n\\nНадсилай повідомлення звичайним текстом — NEXAI відповість тією ж мовою.\\n/start або /menu — головне меню\\n/reset — очистити історію\\n/balance — баланс запитів.",
+      "❓ Допомога\n\nНадсилай повідомлення звичайним текстом — NEXAI відповість тією ж мовою.\n/start або /menu — головне меню\n/reset — очистити історію\n/balance — баланс запитів.",
       mainMenuKeyboard());
     return;
   }
