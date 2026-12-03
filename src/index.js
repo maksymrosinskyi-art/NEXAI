@@ -67,10 +67,6 @@ async function handleTelegramUpdate(update, env) {
   const userText = message?.text?.trim();
 
   if (!chatId || !telegramUserId) return;
-  if (message?.photo?.length) {
-    await handleIncomingPhoto(message, env);
-    return;
-  }
   if (!userText) return;
 
   if (userText === "/myid") {
@@ -118,11 +114,6 @@ async function handleTelegramUpdate(update, env) {
   if (pendingImageAction?.type === "generate") {
     await setPendingImageAction(env.DB, telegramUserId, null);
     await processImageRequest(env, chatId, telegramUserId, userText, null);
-    return;
-  }
-  if (pendingImageAction?.type === "edit_prompt" && pendingImageAction.fileId) {
-    await setPendingImageAction(env.DB, telegramUserId, null);
-    await processImageRequest(env, chatId, telegramUserId, userText, pendingImageAction.fileId);
     return;
   }
 
@@ -199,28 +190,7 @@ async function setPendingImageAction(db, telegramUserId, pendingImageAction) {
   }), String(telegramUserId)).run();
 }
 
-async function handleIncomingPhoto(message, env) {
-  const chatId = message.chat.id;
-  const userId = message.from?.id;
-  if (!userId) return;
-  const pending = await getPendingImageAction(env.DB, userId);
-  if (pending?.type !== "await_photo") {
-    await sendTelegramMessage(env, chatId,
-      "Щоб відредагувати фото, спочатку відкрий 🧰 AI-інструменти → 🖼️ Редактор фото.");
-    return;
-  }
-  const photos = message.photo || [];
-  const smallest = photos[0];
-  if (!smallest?.file_id) {
-    await sendTelegramMessage(env, chatId, "Не вдалося прочитати фото. Спробуй надіслати його ще раз.");
-    return;
-  }
-  await setPendingImageAction(env.DB, userId, { type: "edit_prompt", fileId: smallest.file_id });
-  await sendTelegramMessage(env, chatId,
-    "Фото отримано! 📸\\n\\nТепер напиши, що саме змінити. Наприклад: «Заміни фон на нічне місто, залишивши людину без змін».");
-}
-
-async function processImageRequest(env, chatId, telegramUserId, prompt, sourceFileId) {
+async function processImageRequest(env, chatId, telegramUserId, prompt) {
   await ensureUser(env.DB, telegramUserId);
   const unlimited = UNLIMITED_USER_IDS.includes(String(telegramUserId));
   let charged = false;
@@ -236,16 +206,11 @@ async function processImageRequest(env, chatId, telegramUserId, prompt, sourceFi
   }
 
   try {
-    await sendTelegramMessage(env, chatId, sourceFileId ? "🖼️ Редагую фото… Це може зайняти трохи часу." : "🎨 Створюю зображення… Це може зайняти трохи часу.");
-    let sourceImage = null;
-    if (sourceFileId) sourceImage = await downloadTelegramPhoto(env, sourceFileId);
+    await sendTelegramMessage(env, chatId, "🎨 Створюю зображення… Це може зайняти трохи часу.");
     const form = new FormData();
     form.append("prompt", String(prompt).slice(0, 1800));
     form.append("width", "1024");
     form.append("height", "1024");
-    if (sourceImage) {
-      form.append("input_image_0", new Blob([sourceImage], { type: "image/jpeg" }), "source.jpg");
-    }
     const serialized = new Response(form);
     const result = await env.AI.run(IMAGE_MODEL, {
       multipart: {
@@ -258,7 +223,7 @@ async function processImageRequest(env, chatId, telegramUserId, prompt, sourceFi
     const bytes = typeof output === "string"
       ? Uint8Array.from(atob(output), char => char.charCodeAt(0))
       : output instanceof Uint8Array ? output : new Uint8Array(output);
-    await sendTelegramPhoto(env, chatId, bytes, sourceFileId ? "🖼️ Готово! Ось відредаговане фото." : "🎨 Готово! Ось твоє зображення.");
+    await sendTelegramPhoto(env, chatId, bytes, "🎨 Готово! Ось твоє зображення.");
   } catch (error) {
     if (charged) {
       await env.DB.prepare(
@@ -269,23 +234,6 @@ async function processImageRequest(env, chatId, telegramUserId, prompt, sourceFi
     await sendTelegramMessage(env, chatId,
       "Не вдалося створити або відредагувати фото. Якщо запит було списано, я повернув його на баланс. Спробуй інший опис або фото меншого розміру.");
   }
-}
-
-async function downloadTelegramPhoto(env, fileId) {
-  const fileResponse = await fetch(
-    `https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/getFile?file_id=${encodeURIComponent(fileId)}`
-  );
-  if (!fileResponse.ok) throw new Error("Telegram getFile failed");
-  const fileData = await fileResponse.json();
-  const filePath = fileData?.result?.file_path;
-  if (!filePath) throw new Error("Telegram did not return a photo path");
-  const imageResponse = await fetch(
-    `https://api.telegram.org/file/bot${env.TELEGRAM_BOT_TOKEN}/${filePath}`
-  );
-  if (!imageResponse.ok) throw new Error("Telegram photo download failed");
-  const bytes = new Uint8Array(await imageResponse.arrayBuffer());
-  if (bytes.byteLength > 8 * 1024 * 1024) throw new Error("Photo is too large for editing");
-  return bytes;
 }
 
 async function sendTelegramPhoto(env, chatId, bytes, caption) {
@@ -413,7 +361,6 @@ function toolsMenuKeyboard() {
       [{ text: "💻 Програмування", callback_data: "mode_coding" }],
       [{ text: "📚 Навчання", callback_data: "mode_learning" }],
       [{ text: "🎨 Генератор фото", callback_data: "image_generate" }],
-      [{ text: "🖼️ Редактор фото", callback_data: "image_edit" }],
       [{ text: "💬 Звичайний чат", callback_data: "mode_general" }],
       [{ text: "↩️ Головне меню", callback_data: "menu_home" }],
     ],
@@ -471,13 +418,6 @@ async function handleMenuCallback(callback, env) {
     await setPendingImageAction(env.DB, userId, { type: "generate" });
     await editTelegramMessage(env, chatId, messageId,
       "🎨 ГЕНЕРАТОР ФОТО\\n\\nОпиши зображення, яке хочеш створити.\\n\\nНаприклад: «Фотореалістичний захід сонця над горами, кінематографічне освітлення».\\n\\nЩоб скасувати, напиши /menu.");
-    return;
-  }
-
-  if (action === "image_edit") {
-    await setPendingImageAction(env.DB, userId, { type: "await_photo" });
-    await editTelegramMessage(env, chatId, messageId,
-      "🖼️ РЕДАКТОР ФОТО\\n\\nНадішли фото, яке хочеш змінити. Після цього напишеш, що саме потрібно відредагувати.\\n\\nЩоб скасувати, напиши /menu.");
     return;
   }
 
