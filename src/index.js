@@ -1,5 +1,7 @@
 const SYSTEM_PROMPT = "You are a polished multilingual AI assistant. Reply in the same language as the latest user message. Format answers beautifully for Telegram using Markdown: **bold** important points and headings, *italic* sparingly, short paragraphs, clean bullet lists when useful, and code blocks for code. Make section headings SHORT AND IN UPPERCASE. Avoid excessive emojis, decorative asterisks, and huge walls of text. Be accurate and concise. If unsure, say so. Never claim actions you cannot perform.";
 const START_CREDITS = 15;
+// Add the two approved Telegram user IDs here to grant unlimited access.
+const UNLIMITED_USER_IDS = [];
 const MAX_TELEGRAM_MESSAGE = 3900;
 const MODEL = "@cf/google/gemma-4-26b-a4b-it";
 
@@ -65,6 +67,11 @@ async function handleTelegramUpdate(update, env) {
 
   if (!chatId || !telegramUserId || !userText) return;
 
+  if (userText === "/myid") {
+    await sendTelegramMessage(env, chatId, `🆔 Твій Telegram ID: ${telegramUserId}\n\nНадішли цей номер адміністратору NEXAI, щоб отримати безлімітний доступ.`);
+    return;
+  }
+
   if (userText === "/start" || userText === "/menu") {
     await ensureUser(env.DB, telegramUserId);
     const user = await getUser(env.DB, telegramUserId);
@@ -74,7 +81,7 @@ async function handleTelegramUpdate(update, env) {
 
   if (userText === "/help") {
     await sendTelegramMessage(env, chatId,
-      "🤖 Як користуватися NEXAI\n\nПросто надішли повідомлення — я відповім тією ж мовою.\n\n/start або /menu — головне меню\n/balance — залишок запитів\n/reset — очистити контекст діалогу\n/help — допомога",
+      "🤖 Як користуватися NEXAI\n\nПросто надішли повідомлення — я відповім тією ж мовою.\n\n/start або /menu — головне меню\n/balance — залишок запитів\n/myid — мій Telegram ID\n/reset — очистити контекст діалогу\n/help — допомога",
       mainMenuKeyboard());
     return;
   }
@@ -105,9 +112,12 @@ async function handleTelegramUpdate(update, env) {
   }
 
   await ensureUser(env.DB, telegramUserId);
-  const reservation = await env.DB.prepare(
-    "UPDATE users SET credits = credits - 1, updated_at = datetime('now') WHERE telegram_user_id = ? AND credits > 0 RETURNING credits, chat_history"
-  ).bind(String(telegramUserId)).all();
+  const unlimited = UNLIMITED_USER_IDS.includes(String(telegramUserId));
+  const reservation = unlimited
+    ? await env.DB.prepare("SELECT credits, chat_history FROM users WHERE telegram_user_id = ?").bind(String(telegramUserId)).all()
+    : await env.DB.prepare(
+        "UPDATE users SET credits = credits - 1, updated_at = datetime('now') WHERE telegram_user_id = ? AND credits > 0 RETURNING credits, chat_history"
+      ).bind(String(telegramUserId)).all();
 
   const row = reservation.results?.[0];
   if (!row) {
@@ -133,9 +143,11 @@ async function handleTelegramUpdate(update, env) {
 
     await sendTelegramMessage(env, chatId, markdownToTelegramHtml(answer || "Не вдалося отримати текстову відповідь."), null, "HTML");
   } catch (error) {
-    await env.DB.prepare(
-      "UPDATE users SET credits = credits + 1, updated_at = datetime('now') WHERE telegram_user_id = ?"
-    ).bind(String(telegramUserId)).run();
+    if (!unlimited) {
+      await env.DB.prepare(
+        "UPDATE users SET credits = credits + 1, updated_at = datetime('now') WHERE telegram_user_id = ?"
+      ).bind(String(telegramUserId)).run();
+    }
     console.error("Cloudflare AI error:", error?.stack || error);
     await sendTelegramMessage(env, chatId,
       "Не вдалося отримати відповідь від AI. Безкоштовний запит повернуто — спробуй ще раз пізніше.");
