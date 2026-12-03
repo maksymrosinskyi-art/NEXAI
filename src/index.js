@@ -80,6 +80,7 @@ async function handleTelegramUpdate(update, env) {
 
   if (userText === "/start" || userText === "/menu") {
     await ensureUser(env.DB, telegramUserId);
+    await setPendingImageAction(env.DB, telegramUserId, null);
     const user = await getUser(env.DB, telegramUserId);
     await sendMainMenu(env, chatId, user?.credits ?? START_CREDITS);
     return;
@@ -103,6 +104,7 @@ async function handleTelegramUpdate(update, env) {
 
   if (userText === "/reset") {
     await ensureUser(env.DB, telegramUserId);
+    await setPendingImageAction(env.DB, telegramUserId, null);
     const current = await getUser(env.DB, telegramUserId);
     const currentMode = parseStoredChat(current?.chat_history).mode;
     await env.DB.prepare(
