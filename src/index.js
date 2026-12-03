@@ -226,6 +226,23 @@ function mainMenuKeyboard() {
   };
 }
 
+function usageBar(remaining, total) {
+  const filled = Math.max(0, Math.min(10, Math.round((remaining / total) * 10)));
+  return "▰".repeat(filled) + "▱".repeat(10 - filled);
+}
+
+function profileKeyboard() {
+  return {
+    inline_keyboard: [
+      [
+        { text: "🧰 AI-інструменти", callback_data: "menu_tools" },
+        { text: "⚡ Баланс", callback_data: "menu_balance" },
+      ],
+      [{ text: "↩️ Головне меню", callback_data: "menu_home" }],
+    ],
+  };
+}
+
 function toolsMenuKeyboard() {
   return {
     inline_keyboard: [
@@ -305,8 +322,20 @@ async function handleMenuCallback(callback, env) {
   }
 
   if (action === "menu_profile") {
-    await editTelegramMessage(env, chatId, messageId,
-      `👤 Твій профіль NEXAI\n\nСтатус: Free\nДоступно запитів: ${credits}\nМова: автоматичне визначення\n\nPremium-функції з'являться пізніше.`);
+    const activeMode = parseStoredChat(user?.chat_history).mode;
+    const used = Math.max(0, START_CREDITS - credits);
+    const progress = usageBar(credits, START_CREDITS);
+    const profileText =
+      "👤 ПРОФІЛЬ NEXAI\n" +
+      "━━━━━━━━━━━━━━━━━━\n\n" +
+      "💎 Тариф: Free\n" +
+      `🧰 Активний режим: ${MODE_NAMES[activeMode]}\n` +
+      "🌍 Мова: автоматично\n\n" +
+      "⚡ ЛІМІТ ЗАПИТІВ\n" +
+      `${progress} ${credits}/${START_CREDITS}\n` +
+      `Використано: ${used} із ${START_CREDITS}\n\n` +
+      "Твій AI-простір завжди під рукою ✨";
+    await editTelegramMessage(env, chatId, messageId, profileText, profileKeyboard());
     return;
   }
 
