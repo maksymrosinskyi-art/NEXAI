@@ -301,12 +301,12 @@ async function handleMenuCallback(callback, env) {
   }
 
   if (action === "menu_chat") {
-    await sendTelegramMessage(env, chatId, "💬 Напиши своє запитання — я відповім тією ж мовою.\n\nМожеш починати!");
+    await editTelegramMessage(env, chatId, messageId, "💬 Режим чату активовано!\n\nНапиши своє запитання — я відповім тією ж мовою.");
     return;
   }
 
   if (action === "menu_profile") {
-    await sendTelegramMessage(env, chatId,
+    await editTelegramMessage(env, chatId, messageId,
       `👤 Твій профіль NEXAI\n\nСтатус: Free\nДоступно запитів: ${credits}\nМова: автоматичне визначення\n\nPremium-функції з'являться пізніше.`,
       mainMenuKeyboard());
     return;
@@ -327,14 +327,14 @@ async function handleMenuCallback(callback, env) {
   }
 
   if (action === "menu_premium") {
-    await sendTelegramMessage(env, chatId,
+    await editTelegramMessage(env, chatId, messageId,
       "💎 NEXAI Premium\n\nПлатні тарифи ще готуються. Зараз ти можеш користуватися безкоштовними запитами. Ми повідомимо, коли Premium буде доступний.",
       mainMenuKeyboard());
     return;
   }
 
   if (action === "menu_help") {
-    await sendTelegramMessage(env, chatId,
+    await editTelegramMessage(env, chatId, messageId,
       "❓ Допомога\n\nНадсилай повідомлення звичайним текстом — NEXAI відповість тією ж мовою.\n/start або /menu — головне меню\n/reset — очистити історію\n/balance — баланс запитів.",
       mainMenuKeyboard());
     return;
