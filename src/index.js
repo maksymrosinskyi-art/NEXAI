@@ -123,10 +123,31 @@ async function askCloudflareAI(env, history, userText) {
     ...history,
     { role: "user", content: userText },
   ];
-  const result = await env.AI.run(MODEL, { messages, max_tokens: 800 });
-  const answer = result?.response || result?.result?.response || result?.output_text;
+  const result = await env.AI.run(MODEL, {
+    messages,
+    max_tokens: 800,
+    chat_template_kwargs: { enable_thinking: false },
+  });
+
+  // Gemma 4 returns an OpenAI-compatible chat-completion object:
+  // { choices: [{ message: { content: "..." } }] }.
+  // Keep the alternate shapes for compatibility with other Workers AI models.
+  const rawAnswer =
+    result?.choices?.[0]?.message?.content ??
+    result?.response ??
+    result?.result?.response ??
+    result?.output_text ??
+    result?.result?.output_text;
+
+  const answer = Array.isArray(rawAnswer)
+    ? rawAnswer.map(part => typeof part === "string" ? part : part?.text || "").join("")
+    : rawAnswer;
+
   if (typeof answer !== "string" || !answer.trim()) {
-    throw new Error("AI returned an empty or unexpected response");
+    const resultKeys = result && typeof result === "object"
+      ? Object.keys(result).join(", ")
+      : typeof result;
+    throw new Error(`AI returned no text. Result type/keys: ${resultKeys}`);
   }
   return answer.trim();
 }
