@@ -1,4 +1,4 @@
-const SYSTEM_PROMPT = "You are NEXAI, a helpful multilingual AI assistant. Reply in the same language as the user's latest message unless asked otherwise. Be clear, friendly, accurate, and concise. If unsure, say so. Do not claim to have performed actions you cannot perform.";
+const SYSTEM_PROMPT = "You are a polished multilingual AI assistant. Reply in the same language as the latest user message. Format answers beautifully for Telegram using Markdown: **bold** important points and headings, *italic* sparingly, short paragraphs, clean bullet lists when useful, and code blocks for code. Make section headings SHORT AND IN UPPERCASE. Avoid excessive emojis, decorative asterisks, and huge walls of text. Be accurate and concise. If unsure, say so. Never claim actions you cannot perform.";
 const START_CREDITS = 15;
 const MAX_TELEGRAM_MESSAGE = 3900;
 const MODEL = "@cf/google/gemma-4-26b-a4b-it";
@@ -131,7 +131,7 @@ async function handleTelegramUpdate(update, env) {
       "UPDATE users SET chat_history = ?, updated_at = datetime('now') WHERE telegram_user_id = ?"
     ).bind(JSON.stringify({ mode: storedChat.mode, messages: nextHistory }), String(telegramUserId)).run();
 
-    await sendTelegramMessage(env, chatId, answer || "Не вдалося отримати текстову відповідь.");
+    await sendTelegramMessage(env, chatId, markdownToTelegramHtml(answer || "Не вдалося отримати текстову відповідь."), null, "HTML");
   } catch (error) {
     await env.DB.prepare(
       "UPDATE users SET credits = credits + 1, updated_at = datetime('now') WHERE telegram_user_id = ?"
@@ -404,10 +404,11 @@ async function answerCallbackQuery(env, callbackQueryId) {
   if (!response.ok) throw new Error(`Telegram answerCallbackQuery failed: ${response.status}`);
 }
 
-async function sendTelegramMessage(env, chatId, text, replyMarkup = null) {
+async function sendTelegramMessage(env, chatId, text, replyMarkup = null, parseMode = null) {
   const safeText = String(text || "").slice(0, MAX_TELEGRAM_MESSAGE);
   const payload = { chat_id: chatId, text: safeText };
   if (replyMarkup) payload.reply_markup = replyMarkup;
+  if (parseMode) payload.parse_mode = parseMode;
   const response = await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/sendMessage`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -419,6 +420,24 @@ async function sendTelegramMessage(env, chatId, text, replyMarkup = null) {
   }
 }
 
+function markdownToTelegramHtml(input) {
+  let text = String(input || "");
+  const saved = [];
+  const protect = value => {
+    const token = "NEXAI_PROTECTED_" + saved.length + "_END";
+    saved.push(value);
+    return token;
+  };
+  text = text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  text = text.replace(/```([a-zA-Z0-9_-]*)\n?([\s\S]*?)```/g, (_, language, code) => protect("<pre><code>" + code.trim() + "</code></pre>"));
+  text = text.replace(/`([^\n`]+)`/g, (_, code) => protect("<code>" + code + "</code>"));
+  text = text.replace(/^\s{0,3}#{1,3}\s+(.+)$/gm, (_, heading) => "<b>" + heading.toLocaleUpperCase() + "</b>");
+  text = text.replace(/\*\*(.+?)\*\*/gs, "<b>$1</b>");
+  text = text.replace(/\*(?!\s)([^*\n]+?)\*/g, "<i>$1</i>");
+  text = text.replace(/^\s*[-•]\s+/gm, "• ");
+  for (let i = 0; i < saved.length; i++) text = text.replace("NEXAI_PROTECTED_" + i + "_END", saved[i]);
+  return text;
+}
 function constantTimeEqual(a, b) {
   if (a.length !== b.length) return false;
   let result = 0;
