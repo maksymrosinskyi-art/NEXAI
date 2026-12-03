@@ -9,5 +9,5 @@ binding = "AI"
 [[d1_databases]]
 binding = "DB"
 database_name = "nexai-db"
-database_id = "REPLACE_WITH_D1_DATABASE_ID"
+database_id = "cf8a1d41-2b34-4074-b044-e75db496cea7"
 migrations_dir = "migrations"
