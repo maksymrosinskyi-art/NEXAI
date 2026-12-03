@@ -38,6 +38,11 @@ export default {
 };
 
 async function handleTelegramUpdate(update, env) {
+  if (update?.callback_query) {
+    await handleMenuCallback(update.callback_query, env);
+    return;
+  }
+
   const message = update?.message;
   const chatId = message?.chat?.id;
   const telegramUserId = message?.from?.id;
@@ -45,23 +50,26 @@ async function handleTelegramUpdate(update, env) {
 
   if (!chatId || !telegramUserId || !userText) return;
 
-  if (userText === "/start") {
+  if (userText === "/start" || userText === "/menu") {
     await ensureUser(env.DB, telegramUserId);
-    await sendTelegramMessage(env, chatId,
-      "Вітаю! Я NEXAI — твій AI-помічник. 🌍\n\nНапиши запит будь-якою мовою — я відповім тією ж мовою.\n\n/start — почати\n/help — допомога\n/balance — залишок безкоштовних запитів\n/reset — очистити контекст діалогу");
+    const user = await getUser(env.DB, telegramUserId);
+    await sendMainMenu(env, chatId, user?.credits ?? START_CREDITS);
     return;
   }
 
   if (userText === "/help") {
     await sendTelegramMessage(env, chatId,
-      "Просто напиши своє запитання або завдання. Я підтримую різні мови. Команди: /start, /balance, /reset.");
+      "🤖 Як користуватися NEXAI\n\nПросто надішли повідомлення — я відповім тією ж мовою.\n\n/start або /menu — головне меню\n/balance — залишок запитів\n/reset — очистити контекст діалогу\n/help — допомога",
+      mainMenuKeyboard());
     return;
   }
 
   if (userText === "/balance") {
     await ensureUser(env.DB, telegramUserId);
     const user = await getUser(env.DB, telegramUserId);
-    await sendTelegramMessage(env, chatId, `Залишилося безкоштовних запитів: ${user?.credits ?? 0}.`);
+    await sendTelegramMessage(env, chatId,
+      `⚡ Твій баланс: ${user?.credits ?? 0} безкоштовних запитів.`,
+      mainMenuKeyboard());
     return;
   }
 
@@ -70,7 +78,7 @@ async function handleTelegramUpdate(update, env) {
     await env.DB.prepare(
       "UPDATE users SET chat_history = '[]', updated_at = datetime('now') WHERE telegram_user_id = ?"
     ).bind(String(telegramUserId)).run();
-    await sendTelegramMessage(env, chatId, "Контекст очищено. Можемо почати нову розмову.");
+    await sendTelegramMessage(env, chatId, "🧹 Контекст очищено. Можемо почати нову розмову.", mainMenuKeyboard());
     return;
   }
 
@@ -177,12 +185,108 @@ async function getUser(db, telegramUserId) {
   ).bind(String(telegramUserId)).first();
 }
 
-async function sendTelegramMessage(env, chatId, text) {
+function mainMenuKeyboard() {
+  return {
+    inline_keyboard: [
+      [{ text: "💬 Спілкуватися з AI", callback_data: "menu_chat" }],
+      [
+        { text: "👤 Мій профіль", callback_data: "menu_profile" },
+        { text: "⚡ Мій баланс", callback_data: "menu_balance" },
+      ],
+      [
+        { text: "🧹 Новий діалог", callback_data: "menu_reset" },
+        { text: "💎 Premium", callback_data: "menu_premium" },
+      ],
+      [{ text: "❓ Допомога", callback_data: "menu_help" }],
+    ],
+  };
+}
+
+async function sendMainMenu(env, chatId, credits) {
+  const text =
+    "✨ N E X A I\\n" +
+    "Твій персональний AI-простір\\n\\n" +
+    "Привіт! Я NEXAI — мультимовний AI-помічник. 🌍\\n" +
+    "Питай, створюй, перекладай та генеруй ідеї.\\n\\n" +
+    `⚡ Безкоштовних запитів: ${credits}\\n\\n` +
+    "Обери дію нижче або просто напиши мені повідомлення.";
+  await sendTelegramMessage(env, chatId, text, mainMenuKeyboard());
+}
+
+async function handleMenuCallback(callback, env) {
+  const chatId = callback.message?.chat?.id;
+  const userId = callback.from?.id;
+  const messageId = callback.message?.message_id;
+  const action = callback.data;
+
+  await answerCallbackQuery(env, callback.id);
+  if (!chatId || !userId) return;
+
+  await ensureUser(env.DB, userId);
+  const user = await getUser(env.DB, userId);
+  const credits = user?.credits ?? 0;
+
+  if (action === "menu_chat") {
+    await sendTelegramMessage(env, chatId, "💬 Напиши своє запитання — я відповім тією ж мовою.\n\nМожеш починати!");
+    return;
+  }
+
+  if (action === "menu_profile") {
+    await sendTelegramMessage(env, chatId,
+      `👤 Твій профіль NEXAI\\n\\nСтатус: Free\\nДоступно запитів: ${credits}\\nМова: автоматичне визначення\\n\\nPremium-функції з'являться пізніше.`,
+      mainMenuKeyboard());
+    return;
+  }
+
+  if (action === "menu_balance") {
+    await sendTelegramMessage(env, chatId, `⚡ На твоєму балансі ${credits} безкоштовних запитів.`, mainMenuKeyboard());
+    return;
+  }
+
+  if (action === "menu_reset") {
+    await env.DB.prepare(
+      "UPDATE users SET chat_history = '[]', updated_at = datetime('now') WHERE telegram_user_id = ?"
+    ).bind(String(userId)).run();
+    await sendTelegramMessage(env, chatId, "🧹 Історію діалогу очищено. Починаємо з чистого аркуша!", mainMenuKeyboard());
+    return;
+  }
+
+  if (action === "menu_premium") {
+    await sendTelegramMessage(env, chatId,
+      "💎 NEXAI Premium\\n\\nПлатні тарифи ще готуються. Зараз ти можеш користуватися безкоштовними запитами. Ми повідомимо, коли Premium буде доступний.",
+      mainMenuKeyboard());
+    return;
+  }
+
+  if (action === "menu_help") {
+    await sendTelegramMessage(env, chatId,
+      "❓ Допомога\\n\\nНадсилай повідомлення звичайним текстом — NEXAI відповість тією ж мовою.\\n/start або /menu — головне меню\\n/reset — очистити історію\\n/balance — баланс запитів.",
+      mainMenuKeyboard());
+    return;
+  }
+
+  if (messageId) {
+    await sendTelegramMessage(env, chatId, "Обери потрібну дію в меню.", mainMenuKeyboard());
+  }
+}
+
+async function answerCallbackQuery(env, callbackQueryId) {
+  const response = await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/answerCallbackQuery`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ callback_query_id: callbackQueryId }),
+  });
+  if (!response.ok) throw new Error(`Telegram answerCallbackQuery failed: ${response.status}`);
+}
+
+async function sendTelegramMessage(env, chatId, text, replyMarkup = null) {
   const safeText = String(text || "").slice(0, MAX_TELEGRAM_MESSAGE);
+  const payload = { chat_id: chatId, text: safeText };
+  if (replyMarkup) payload.reply_markup = replyMarkup;
   const response = await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/sendMessage`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ chat_id: chatId, text: safeText }),
+    body: JSON.stringify(payload),
   });
   if (!response.ok) {
     const detail = await response.text();
