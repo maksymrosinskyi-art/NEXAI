@@ -1,0 +1,184 @@
+const SYSTEM_PROMPT = "You are NEXAI, a helpful multilingual AI assistant. Reply in the same language as the user's latest message unless asked otherwise. Be clear, friendly, accurate, and concise. If unsure, say so. Do not claim to have performed actions you cannot perform.";
+const START_CREDITS = 15;
+const MAX_TELEGRAM_MESSAGE = 3900;
+const MODEL = "@cf/google/gemma-4-26b-a4b-it";
+
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+
+    if (url.pathname === "/health" && request.method === "GET") {
+      return json({ ok: true, service: "NEXAI" });
+    }
+
+    if (url.pathname === "/telegram/webhook" && request.method === "POST") {
+      const suppliedSecret = request.headers.get("X-Telegram-Bot-Api-Secret-Token") || "";
+      if (!env.TELEGRAM_WEBHOOK_SECRET ||
+          !constantTimeEqual(suppliedSecret, env.TELEGRAM_WEBHOOK_SECRET)) {
+        return new Response("Unauthorized", { status: 401 });
+      }
+
+      let update;
+      try {
+        update = await request.json();
+      } catch {
+        return new Response("Bad JSON", { status: 400 });
+      }
+
+      try {
+        await handleTelegramUpdate(update, env);
+      } catch (error) {
+        console.error("NEXAI update failed:", error?.stack || error);
+      }
+      return json({ ok: true });
+    }
+
+    return new Response("Not found", { status: 404 });
+  },
+};
+
+async function handleTelegramUpdate(update, env) {
+  const message = update?.message;
+  const chatId = message?.chat?.id;
+  const telegramUserId = message?.from?.id;
+  const userText = message?.text?.trim();
+
+  if (!chatId || !telegramUserId || !userText) return;
+
+  if (userText === "/start") {
+    await ensureUser(env.DB, telegramUserId);
+    await sendTelegramMessage(env, chatId,
+      "Вітаю! Я NEXAI — твій AI-помічник. 🌍\n\nНапиши запит будь-якою мовою — я відповім тією ж мовою.\n\n/start — почати\n/help — допомога\n/balance — залишок безкоштовних запитів\n/reset — очистити контекст діалогу");
+    return;
+  }
+
+  if (userText === "/help") {
+    await sendTelegramMessage(env, chatId,
+      "Просто напиши своє запитання або завдання. Я підтримую різні мови. Команди: /start, /balance, /reset.");
+    return;
+  }
+
+  if (userText === "/balance") {
+    await ensureUser(env.DB, telegramUserId);
+    const user = await getUser(env.DB, telegramUserId);
+    await sendTelegramMessage(env, chatId, `Залишилося безкоштовних запитів: ${user?.credits ?? 0}.`);
+    return;
+  }
+
+  if (userText === "/reset") {
+    await ensureUser(env.DB, telegramUserId);
+    await env.DB.prepare(
+      "UPDATE users SET chat_history = '[]', updated_at = datetime('now') WHERE telegram_user_id = ?"
+    ).bind(String(telegramUserId)).run();
+    await sendTelegramMessage(env, chatId, "Контекст очищено. Можемо почати нову розмову.");
+    return;
+  }
+
+  if (userText.startsWith("/")) {
+    await sendTelegramMessage(env, chatId, "Не знаю такої команди. Напиши /help.");
+    return;
+  }
+
+  await ensureUser(env.DB, telegramUserId);
+  const reservation = await env.DB.prepare(
+    "UPDATE users SET credits = credits - 1, updated_at = datetime('now') WHERE telegram_user_id = ? AND credits > 0 RETURNING credits, chat_history"
+  ).bind(String(telegramUserId)).all();
+
+  const row = reservation.results?.[0];
+  if (!row) {
+    await sendTelegramMessage(env, chatId,
+      "Безкоштовні запити закінчилися. Коли перевіримо роботу сервісу, зможемо додати поповнення кредитів і Premium.");
+    return;
+  }
+
+  try {
+    await sendTelegramMessage(env, chatId, "Думаю над відповіддю…");
+    const history = parseHistory(row.chat_history);
+    const answer = await askCloudflareAI(env, history, userText);
+    const nextHistory = [
+      ...history,
+      { role: "user", content: userText },
+      { role: "assistant", content: answer },
+    ].slice(-10);
+
+    await env.DB.prepare(
+      "UPDATE users SET chat_history = ?, updated_at = datetime('now') WHERE telegram_user_id = ?"
+    ).bind(JSON.stringify(nextHistory), String(telegramUserId)).run();
+
+    await sendTelegramMessage(env, chatId, answer || "Не вдалося отримати текстову відповідь.");
+  } catch (error) {
+    await env.DB.prepare(
+      "UPDATE users SET credits = credits + 1, updated_at = datetime('now') WHERE telegram_user_id = ?"
+    ).bind(String(telegramUserId)).run();
+    console.error("Cloudflare AI error:", error?.stack || error);
+    await sendTelegramMessage(env, chatId,
+      "Не вдалося отримати відповідь від AI. Безкоштовний запит повернуто — спробуй ще раз пізніше.");
+  }
+}
+
+async function askCloudflareAI(env, history, userText) {
+  if (!env.AI) throw new Error("Cloudflare Workers AI binding is missing");
+  const messages = [
+    { role: "system", content: SYSTEM_PROMPT },
+    ...history,
+    { role: "user", content: userText },
+  ];
+  const result = await env.AI.run(MODEL, { messages, max_tokens: 800 });
+  const answer = result?.response || result?.result?.response || result?.output_text;
+  if (typeof answer !== "string" || !answer.trim()) {
+    throw new Error("AI returned an empty or unexpected response");
+  }
+  return answer.trim();
+}
+
+function parseHistory(value) {
+  try {
+    const parsed = JSON.parse(value || "[]");
+    return Array.isArray(parsed)
+      ? parsed.filter(item =>
+          (item.role === "user" || item.role === "assistant") &&
+          typeof item.content === "string")
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+async function ensureUser(db, telegramUserId) {
+  await db.prepare(
+    "INSERT OR IGNORE INTO users (telegram_user_id, credits, chat_history) VALUES (?, ?, '[]')"
+  ).bind(String(telegramUserId), START_CREDITS).run();
+}
+
+async function getUser(db, telegramUserId) {
+  return db.prepare(
+    "SELECT credits, chat_history FROM users WHERE telegram_user_id = ?"
+  ).bind(String(telegramUserId)).first();
+}
+
+async function sendTelegramMessage(env, chatId, text) {
+  const safeText = String(text || "").slice(0, MAX_TELEGRAM_MESSAGE);
+  const response = await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/sendMessage`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ chat_id: chatId, text: safeText }),
+  });
+  if (!response.ok) {
+    const detail = await response.text();
+    throw new Error(`Telegram sendMessage failed: ${response.status} ${detail}`);
+  }
+}
+
+function constantTimeEqual(a, b) {
+  if (a.length !== b.length) return false;
+  let result = 0;
+  for (let i = 0; i < a.length; i++) result |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return result === 0;
+}
+
+function json(data, status = 200) {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: { "Content-Type": "application/json; charset=utf-8" },
+  });
+}
