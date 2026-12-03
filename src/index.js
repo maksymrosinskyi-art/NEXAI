@@ -3,6 +3,21 @@ const START_CREDITS = 15;
 const MAX_TELEGRAM_MESSAGE = 3900;
 const MODEL = "@cf/google/gemma-4-26b-a4b-it";
 
+const MODE_PROMPTS = {
+  general: "",
+  writing: "РЕЖИМ: НАПИСАННЯ ТЕКСТІВ. Створюй готові листи, пости, описи та повідомлення, дотримуйся потрібного стилю й мети.",
+  translate: "РЕЖИМ: ПЕРЕКЛАДАЧ. Перекладай природно й точно, зберігай зміст і тон. Якщо цільова мова не вказана, запитай її.",
+  ideas: "РЕЖИМ: ГЕНЕРАТОР ІДЕЙ. Пропонуй практичні ідеї для бізнесу, проєктів і контенту з конкретними наступними кроками.",
+  coding: "РЕЖИМ: ПРОГРАМУВАННЯ. Допомагай писати, пояснювати й налагоджувати код. Наводь приклади та пояснюй помилки.",
+  learning: "РЕЖИМ: НАВЧАННЯ. Пояснюй складні теми просто й послідовно, використовуй приклади та аналогії."
+};
+
+const MODE_NAMES = {
+  general: "💬 Звичайний чат", writing: "✍️ Написання текстів",
+  translate: "🌍 Перекладач", ideas: "💡 Генератор ідей",
+  coding: "💻 Програмування", learning: "📚 Навчання"
+};
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -75,9 +90,11 @@ async function handleTelegramUpdate(update, env) {
 
   if (userText === "/reset") {
     await ensureUser(env.DB, telegramUserId);
+    const current = await getUser(env.DB, telegramUserId);
+    const currentMode = parseStoredChat(current?.chat_history).mode;
     await env.DB.prepare(
-      "UPDATE users SET chat_history = '[]', updated_at = datetime('now') WHERE telegram_user_id = ?"
-    ).bind(String(telegramUserId)).run();
+      "UPDATE users SET chat_history = ?, updated_at = datetime('now') WHERE telegram_user_id = ?"
+    ).bind(JSON.stringify({ mode: currentMode, messages: [] }), String(telegramUserId)).run();
     await sendTelegramMessage(env, chatId, "🧹 Контекст очищено. Можемо почати нову розмову.", mainMenuKeyboard());
     return;
   }
@@ -101,8 +118,9 @@ async function handleTelegramUpdate(update, env) {
 
   try {
     await sendTelegramMessage(env, chatId, "Думаю над відповіддю…");
-    const history = parseHistory(row.chat_history);
-    const answer = await askCloudflareAI(env, history, userText);
+    const storedChat = parseStoredChat(row.chat_history);
+    const history = storedChat.messages;
+    const answer = await askCloudflareAI(env, history, userText, storedChat.mode);
     const nextHistory = [
       ...history,
       { role: "user", content: userText },
@@ -111,7 +129,7 @@ async function handleTelegramUpdate(update, env) {
 
     await env.DB.prepare(
       "UPDATE users SET chat_history = ?, updated_at = datetime('now') WHERE telegram_user_id = ?"
-    ).bind(JSON.stringify(nextHistory), String(telegramUserId)).run();
+    ).bind(JSON.stringify({ mode: storedChat.mode, messages: nextHistory }), String(telegramUserId)).run();
 
     await sendTelegramMessage(env, chatId, answer || "Не вдалося отримати текстову відповідь.");
   } catch (error) {
@@ -124,10 +142,10 @@ async function handleTelegramUpdate(update, env) {
   }
 }
 
-async function askCloudflareAI(env, history, userText) {
+async function askCloudflareAI(env, history, userText, mode = "general") {
   if (!env.AI) throw new Error("Cloudflare Workers AI binding is missing");
   const messages = [
-    { role: "system", content: SYSTEM_PROMPT },
+    { role: "system", content: [SYSTEM_PROMPT, MODE_PROMPTS[mode] || ""].filter(Boolean).join("\n\n") },
     ...history,
     { role: "user", content: userText },
   ];
@@ -160,16 +178,21 @@ async function askCloudflareAI(env, history, userText) {
   return answer.trim();
 }
 
-function parseHistory(value) {
+function parseStoredChat(value) {
   try {
     const parsed = JSON.parse(value || "[]");
-    return Array.isArray(parsed)
-      ? parsed.filter(item =>
-          (item.role === "user" || item.role === "assistant") &&
-          typeof item.content === "string")
-      : [];
+    const mode = Array.isArray(parsed) ? "general" : parsed?.mode;
+    const messages = Array.isArray(parsed) ? parsed : parsed?.messages;
+    return {
+      mode: Object.prototype.hasOwnProperty.call(MODE_PROMPTS, mode) ? mode : "general",
+      messages: Array.isArray(messages)
+        ? messages.filter(item =>
+            (item.role === "user" || item.role === "assistant") &&
+            typeof item.content === "string")
+        : [],
+    };
   } catch {
-    return [];
+    return { mode: "general", messages: [] };
   }
 }
 
@@ -189,6 +212,7 @@ function mainMenuKeyboard() {
   return {
     inline_keyboard: [
       [{ text: "💬 Спілкуватися з AI", callback_data: "menu_chat" }],
+      [{ text: "🧰 AI-інструменти", callback_data: "menu_tools" }],
       [
         { text: "👤 Мій профіль", callback_data: "menu_profile" },
         { text: "⚡ Мій баланс", callback_data: "menu_balance" },
@@ -198,6 +222,21 @@ function mainMenuKeyboard() {
         { text: "💎 Premium", callback_data: "menu_premium" },
       ],
       [{ text: "❓ Допомога", callback_data: "menu_help" }],
+    ],
+  };
+}
+
+function toolsMenuKeyboard() {
+  return {
+    inline_keyboard: [
+      [{ text: "✍️ Написання текстів", callback_data: "mode_writing" }],
+      [{ text: "🌍 Перекладач", callback_data: "mode_translate" }],
+      [{ text: "💡 Генератор ідей", callback_data: "mode_ideas" }],
+      [{ text: "💻 Програмування", callback_data: "mode_coding" }],
+      [{ text: "📚 Навчання", callback_data: "mode_learning" }],
+      [{ text: "🎨 Генерація зображень — скоро", callback_data: "tool_images" }],
+      [{ text: "💬 Звичайний чат", callback_data: "mode_general" }],
+      [{ text: "↩️ Головне меню", callback_data: "menu_home" }],
     ],
   };
 }
@@ -226,6 +265,39 @@ async function handleMenuCallback(callback, env) {
   const user = await getUser(env.DB, userId);
   const credits = user?.credits ?? 0;
 
+  if (action === "menu_tools") {
+    await sendTelegramMessage(env, chatId,
+      "🧰 AI-інструменти\\n\\nОбери режим — він збережеться для наступних повідомлень.",
+      toolsMenuKeyboard());
+    return;
+  }
+
+  if (action.startsWith("mode_")) {
+    const mode = action.slice(5);
+    if (!Object.prototype.hasOwnProperty.call(MODE_PROMPTS, mode)) return;
+    const stored = parseStoredChat(user?.chat_history);
+    await env.DB.prepare(
+      "UPDATE users SET chat_history = ?, updated_at = datetime('now') WHERE telegram_user_id = ?"
+    ).bind(JSON.stringify({ mode, messages: stored.messages }), String(userId)).run();
+    const confirmation = mode === "general"
+      ? "💬 Увімкнено звичайний режим NEXAI."
+      : MODE_NAMES[mode] + " увімкнено! Тепер просто надішли своє завдання.";
+    await sendTelegramMessage(env, chatId, confirmation, toolsMenuKeyboard());
+    return;
+  }
+
+  if (action === "tool_images") {
+    await sendTelegramMessage(env, chatId,
+      "🎨 Генерація зображень поки розробляється. Додамо її після підключення відповідної моделі.",
+      toolsMenuKeyboard());
+    return;
+  }
+
+  if (action === "menu_home") {
+    await sendMainMenu(env, chatId, credits);
+    return;
+  }
+
   if (action === "menu_chat") {
     await sendTelegramMessage(env, chatId, "💬 Напиши своє запитання — я відповім тією ж мовою.\n\nМожеш починати!");
     return;
@@ -244,10 +316,11 @@ async function handleMenuCallback(callback, env) {
   }
 
   if (action === "menu_reset") {
+    const current = parseStoredChat(user?.chat_history);
     await env.DB.prepare(
-      "UPDATE users SET chat_history = '[]', updated_at = datetime('now') WHERE telegram_user_id = ?"
-    ).bind(String(userId)).run();
-    await sendTelegramMessage(env, chatId, "🧹 Історію діалогу очищено. Починаємо з чистого аркуша!", mainMenuKeyboard());
+      "UPDATE users SET chat_history = ?, updated_at = datetime('now') WHERE telegram_user_id = ?"
+    ).bind(JSON.stringify({ mode: current.mode, messages: [] }), String(userId)).run();
+    await sendTelegramMessage(env, chatId, "🧹 Історію діалогу очищено. Режим роботи збережено.", mainMenuKeyboard());
     return;
   }
 
