@@ -646,8 +646,8 @@ async function createPurchase(env, chatId, userId, action) {
   try {
     const link = await telegramApi(env, "createInvoiceLink", invoice);
     await sendTelegramMessage(env, chatId,
-      `🧾 Замовлення: ${title}\n💫 Вартість: ${amount} ⭐\n\nНатисни кнопку нижче, щоб перейти до оплати в Telegram.`,
-      { inline_keyboard: [[{ text: `Оплатити ${amount} ⭐`, url: link }], [{ text: "↩️ До тарифів", callback_data: "menu_premium" }]] });
+      bill(user?.language, "invoice", { title, amount }),
+      { inline_keyboard: [[{ text: bill(user?.language, "pay", { amount }), url: link }], [{ text: tr(user?.language || "uk", 7), callback_data: "menu_premium" }]] });
   } catch (error) {
     await env.DB.prepare("UPDATE payment_orders SET status = 'failed' WHERE payload = ?").bind(payload).run();
     console.error("NEXAI invoice creation failed:", error?.stack || error);
@@ -691,7 +691,8 @@ async function handleSuccessfulPayment(message, env) {
   const product = resolveSuccessfulPaymentProduct(order, prior, payment, userId);
   if (!product) {
     console.error("NEXAI payment rejected: unknown or mismatched invoice", { userId, payload });
-    const payer = await getUser(env.DB, userId);\n    await sendTelegramMessage(env, message.chat.id, bill(payer?.language, "unknown"));
+    const payer = await getUser(env.DB, userId);
+    await sendTelegramMessage(env, message.chat.id, bill(payer?.language, "unknown"));
     return;
   }
 
@@ -719,13 +720,15 @@ async function handleSuccessfulPayment(message, env) {
       console.log("NEXAI duplicate payment update ignored:", chargeId);
       return;
     }
+    const paidUser = await getUser(env.DB, userId);
     await sendTelegramMessage(env, message.chat.id,
       product === "premium"
-        ? `🎉 Оплату Premium отримано!\nБезлімітний доступ активовано до ${formatDate(expiresAt || new Date(Date.now() + 30 * 86400000).toISOString())}.\n\nСкасувати автопродовження можна командою /cancelpremium.`
-        : `🎉 Оплату отримано! На твій баланс додано ${credits} запитів.\n\nПеревір баланс командою /balance.`);
+        ? bill(paidUser?.language, "premium", { date: formatDate(expiresAt || new Date(Date.now() + 30 * 86400000).toISOString()) })
+        : bill(paidUser?.language, "credits", { credits }));
   } catch (error) {
     console.error("NEXAI payment fulfillment failed:", error?.stack || error);
-    const payer = await getUser(env.DB, userId);\n    await sendTelegramMessage(env, message.chat.id, bill(payer?.language, "delay"));
+    const payer = await getUser(env.DB, userId);
+    await sendTelegramMessage(env, message.chat.id, bill(payer?.language, "delay"));
     throw error;
   }
 }
