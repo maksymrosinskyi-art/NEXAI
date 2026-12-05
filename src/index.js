@@ -69,14 +69,8 @@ async function handleTelegramUpdate(update, env) {
 
   if (!chatId || !telegramUserId) return;
   if (Array.isArray(photos) && photos.length) {
-    const pending = await getPendingImageAction(env.DB, telegramUserId);
-    if (pending?.type === "search") {
-      await setPendingImageAction(env.DB, telegramUserId, null);
-      await processImageSearch(env, chatId, telegramUserId, photos[photos.length - 1].file_id, message.caption || "");
-    } else {
-      await sendTelegramMessage(env, chatId,
-        "Щоб знайти інформацію за фото, спочатку відкрий 🧰 AI-інструменти → 🔎 Пошук за фото.\n\nФото для пошуку приймаються після активації цієї функції.");
-    }
+    await sendTelegramMessage(env, chatId,
+      "📷 Я поки не підтримую аналіз фотографій. Щоб створити зображення, відкрий 🧰 AI-інструменти → 🎨 Генератор фото.");
     return;
   }
   if (!userText) return;
@@ -96,7 +90,7 @@ async function handleTelegramUpdate(update, env) {
 
   if (userText === "/help") {
     await sendTelegramMessage(env, chatId,
-      "🤖 Як користуватися NEXAI\n\nПросто надішли повідомлення — я відповім тією ж мовою. У меню AI-інструментів також є генератор фото та пошук інформації за фотографією.\n\n/start або /menu — головне меню\n/balance — залишок запитів\n/myid — мій Telegram ID\n/reset — очистити контекст діалогу\n/help — допомога",
+      "🤖 Як користуватися NEXAI\n\nПросто надішли повідомлення — я відповім тією ж мовою. У меню AI-інструментів доступні спеціальні режими та генератор фото.\n\n/start або /menu — головне меню\n/balance — залишок запитів\n/myid — мій Telegram ID\n/reset — очистити контекст діалогу\n/help — допомога",
       mainMenuKeyboard());
     return;
   }
@@ -128,11 +122,6 @@ async function handleTelegramUpdate(update, env) {
     await processImageRequest(env, chatId, telegramUserId, userText, null);
     return;
   }
-  if (pendingImageAction?.type === "search") {
-    await sendTelegramMessage(env, chatId, "🔎 Чекаю на фотографію. Надішли її одним повідомленням, щоб я міг розпізнати об'єкт і знайти інформацію в інтернеті.\n\nЩоб скасувати, напиши /menu.");
-    return;
-  }
-
   if (userText.startsWith("/")) {
     await sendTelegramMessage(env, chatId, "Не знаю такої команди. Напиши /help.");
     return;
@@ -249,123 +238,6 @@ async function processImageRequest(env, chatId, telegramUserId, prompt) {
     console.error("NEXAI image error:", error?.stack || error);
     await sendTelegramMessage(env, chatId,
       "Не вдалося створити або відредагувати фото. Якщо запит було списано, я повернув його на баланс. Спробуй інший опис або фото меншого розміру.");
-  }
-}
-
-async function processImageSearch(env, chatId, telegramUserId, fileId, userCaption = "") {
-  await ensureUser(env.DB, telegramUserId);
-  const unlimited = UNLIMITED_USER_IDS.includes(String(telegramUserId));
-  let charged = false;
-
-  if (!env.TAVILY_API_KEY) {
-    await sendTelegramMessage(env, chatId,
-      "🔎 Пошук за фото ще не підключений до пошукового сервісу. Адміністратор має додати TAVILY_API_KEY у Cloudflare Worker Secrets.");
-    return;
-  }
-
-  if (!unlimited) {
-    const debit = await env.DB.prepare(
-      "UPDATE users SET credits = credits - 1, updated_at = datetime('now') WHERE telegram_user_id = ? AND credits > 0 RETURNING credits"
-    ).bind(String(telegramUserId)).all();
-    if (!debit.results?.length) {
-      await sendTelegramMessage(env, chatId, "Безкоштовні запити закінчилися. Для пошуку за фото потрібен доступний запит.");
-      return;
-    }
-    charged = true;
-  }
-
-  try {
-    await sendTelegramMessage(env, chatId, "🔎 Аналізую фотографію та шукаю інформацію…");
-    const fileInfoResponse = await fetch(
-      `https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/getFile?file_id=${encodeURIComponent(fileId)}`
-    );
-    const fileInfo = await fileInfoResponse.json();
-    if (!fileInfoResponse.ok || !fileInfo.ok || !fileInfo.result?.file_path) {
-      throw new Error("Telegram getFile failed: " + JSON.stringify(fileInfo));
-    }
-    if (fileInfo.result.file_size && fileInfo.result.file_size > 8 * 1024 * 1024) {
-      throw new Error("Image is larger than 8 MB");
-    }
-
-    const imageResponse = await fetch(
-      `https://api.telegram.org/file/bot${env.TELEGRAM_BOT_TOKEN}/${fileInfo.result.file_path}`
-    );
-    if (!imageResponse.ok) throw new Error("Could not download Telegram image");
-    const imageBytes = new Uint8Array(await imageResponse.arrayBuffer());
-    if (!imageBytes.length || imageBytes.length > 8 * 1024 * 1024) {
-      throw new Error("Invalid or oversized image");
-    }
-    let binary = "";
-    const chunkSize = 0x8000;
-    for (let offset = 0; offset < imageBytes.length; offset += chunkSize) {
-      binary += String.fromCharCode(...imageBytes.subarray(offset, Math.min(offset + chunkSize, imageBytes.length)));
-    }
-    const imageDataUri = "data:image/jpeg;base64," + btoa(binary);
-
-    const vision = await env.AI.run("@cf/moondream/moondream3.1-9B-A2B", {
-      task: "query",
-      image: imageDataUri,
-      question: "Describe the main visible object as specifically as possible for a web search. Identify any readable brand, model, product name, distinctive markings, text, location clues, and likely category. Do not guess exact model numbers when not visible. Reply in concise English search keywords and a short description.",
-      reasoning: false,
-      max_tokens: 350,
-    });
-    const description = String(vision?.answer || vision?.response || "").trim();
-    if (!description) throw new Error("Vision model returned an empty description");
-
-    const query = [description, userCaption].filter(Boolean).join(" ").slice(0, 700);
-    const searchResponse = await fetch("https://api.tavily.com/search", {
-      method: "POST",
-      headers: {
-        "Authorization": `Bearer ${env.TAVILY_API_KEY}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        query,
-        search_depth: "basic",
-        max_results: 5,
-        include_answer: false,
-        include_images: false,
-      }),
-    });
-    const searchData = await searchResponse.json();
-    if (!searchResponse.ok) {
-      throw new Error("Tavily search failed: " + JSON.stringify(searchData).slice(0, 500));
-    }
-    const results = Array.isArray(searchData.results) ? searchData.results.slice(0, 5) : [];
-    if (!results.length) {
-      await sendTelegramMessage(env, chatId,
-        "🔎 Я проаналізував фото, але не знайшов достатньо релевантних сторінок.\n\nЩо розпізнано: " + description.slice(0, 900) + "\n\nСпробуй надіслати чіткіше фото або інший ракурс.");
-      return;
-    }
-
-    const lines = [
-      "🔎 <b>РЕЗУЛЬТАТИ ПОШУКУ ЗА ФОТО</b>",
-      "",
-      "<b>Що на фото:</b> " + escapeTelegramHtml(description.slice(0, 900)),
-      "",
-      "<b>Знайдено в інтернеті:</b>",
-      "",
-    ];
-    for (let i = 0; i < results.length; i++) {
-      const item = results[i];
-      const title = escapeTelegramHtml(String(item.title || "Результат").slice(0, 180));
-      const snippet = escapeTelegramHtml(String(item.content || "").slice(0, 380));
-      const url = String(item.url || "");
-      if (!/^https?:\/\//i.test(url)) continue;
-      lines.push(`<b>${i + 1}. ${title}</b>`);
-      if (snippet) lines.push(snippet);
-      lines.push(url, "");
-    }
-    await sendTelegramMessage(env, chatId, lines.join("\n").slice(0, MAX_TELEGRAM_MESSAGE), null, "HTML");
-  } catch (error) {
-    if (charged) {
-      await env.DB.prepare(
-        "UPDATE users SET credits = credits + 1, updated_at = datetime('now') WHERE telegram_user_id = ?"
-      ).bind(String(telegramUserId)).run();
-    }
-    console.error("NEXAI photo search error:", error?.stack || error);
-    await sendTelegramMessage(env, chatId,
-      "Не вдалося виконати пошук за фото. Якщо запит було списано, я повернув його на баланс. Спробуй інше фото або трохи пізніше.");
   }
 }
 
@@ -498,7 +370,6 @@ function toolsMenuKeyboard() {
       [{ text: "💻 Програмування", callback_data: "mode_coding" }],
       [{ text: "📚 Навчання", callback_data: "mode_learning" }],
       [{ text: "🎨 Генератор фото", callback_data: "image_generate" }],
-      [{ text: "🔎 Пошук за фото", callback_data: "image_search" }],
       [{ text: "💬 Звичайний чат", callback_data: "mode_general" }],
       [{ text: "↩️ Головне меню", callback_data: "menu_home" }],
     ],
@@ -559,12 +430,6 @@ async function handleMenuCallback(callback, env) {
     return;
   }
 
-  if (action === "image_search") {
-    await setPendingImageAction(env.DB, userId, { type: "search" });
-    await editTelegramMessage(env, chatId, messageId,
-      "🔎 ПОШУК ЗА ФОТО\\n\\nНадішли фотографію предмета, товару, рослини, пам'ятки або іншого об'єкта.\\n\\nЯ проаналізую зображення, сформую пошуковий запит і знайду корисні сторінки в інтернеті.\\n\\nЩоб скасувати, напиши /menu.");
-    return;
-  }
 
   if (action === "menu_home") {
     await editTelegramMessage(env, chatId, messageId, mainMenuText(credits), mainMenuKeyboard());
