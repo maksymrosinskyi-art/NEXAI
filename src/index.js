@@ -422,8 +422,8 @@ function toolsMenuKeyboard(lang = "uk") {
       [{ text: tr(lang, 13), callback_data: "mode_coding" }],
       [{ text: tr(lang, 14), callback_data: "mode_learning" }],
       [{ text: tr(lang, 15), callback_data: "image_generate" }],
-      [{ text: "💬 Звичайний чат", callback_data: "mode_general" }],
-      [{ text: "↩️ Головне меню", callback_data: "menu_home" }],
+      [{ text: tr(lang, 2), callback_data: "mode_general" }],
+      [{ text: tr(lang, 16), callback_data: "menu_home" }],
     ],
   };
 }
@@ -523,7 +523,7 @@ async function handleMenuCallback(callback, env) {
           `${progress} ${credits}/${START_CREDITS}\n` +
           `Використано: ${used} із ${START_CREDITS}\n\n`) +
       "Твій AI-простір завжди під рукою ✨";
-    await editTelegramMessage(env, chatId, messageId, profileText, { inline_keyboard: [[{ text: tr(lang, 9), callback_data: "menu_language" }], ...profileKeyboard().inline_keyboard] });
+    await editTelegramMessage(env, chatId, messageId, profileText, { inline_keyboard: [[{ text: tr(lang, 9), callback_data: "menu_language" }], ...profileKeyboard(lang).inline_keyboard] });
     return;
   }
 
