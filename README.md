@@ -39,8 +39,18 @@ Worker secrets:
 - `TELEGRAM_BOT_TOKEN`
 - `TELEGRAM_WEBHOOK_SECRET`
 
-Worker variable:
-- `UNLIMITED_USER_IDS` — comma-separated Telegram user IDs that should have unlimited access, e.g. `123456789,987654321`. Leave empty for no unlimited accounts.
+Worker variables:
+- `UNLIMITED_USER_IDS` — comma-separated Telegram user IDs that should have complimentary unlimited access, e.g. `123456789,987654321`. Leave empty for no unlimited accounts.
+- `ADMIN_USER_IDS` — comma-separated Telegram user IDs allowed to issue the `/refund CHARGE_ID` admin command.
+- `SUPPORT_USERNAME` — optional Telegram username (without @) shown by `/paysupport`.
+
+## Telegram Stars pricing
+- NEXAI Premium: 299 XTR every 30 days (recurring subscription).
+- 100 additional requests: 99 XTR (one-time).
+- 500 additional requests: 399 XTR (one-time).
+
+## Database migration
+Before using the payment features, apply `migrations/0002_payments.sql` to the remote D1 database. In Cloudflare D1 Console, select `nexai-db`, open the Console, paste the migration SQL, and run it once. Do not run it twice because it contains `ALTER TABLE` statements.
 
 Never commit secrets or send them in chat.
 
