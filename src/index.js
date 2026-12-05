@@ -608,8 +608,8 @@ async function showPricing(env, chatId, messageId, user) {
     bill(user?.language, "pricing") + premiumLine,
     { inline_keyboard: [
       [{ text: bill(user?.language, "pricing").split("\n")[2], callback_data: "buy_premium" }],
-      [{ text: bill(user?.language, "pricing").split("\n")[6], callback_data: "buy_credits_100" }],
-      [{ text: bill(user?.language, "pricing").split("\n")[7], callback_data: "buy_credits_500" }],
+      [{ text: bill(user?.language, "pricing").split("\n")[5], callback_data: "buy_credits_100" }],
+      [{ text: bill(user?.language, "pricing").split("\n")[6], callback_data: "buy_credits_500" }],
       [{ text: "📄 Умови", callback_data: "menu_terms" }],
       [{ text: "↩️ Головне меню", callback_data: "menu_home" }],
     ] });
