@@ -401,12 +401,12 @@ function usageBar(remaining, total) {
   return "▰".repeat(filled) + "▱".repeat(10 - filled);
 }
 
-function profileKeyboard() {
+function profileKeyboard(lang = "uk") {
   return {
     inline_keyboard: [
       [
-        { text: "🧰 AI-інструменти", callback_data: "menu_tools" },
-        { text: "⚡ Баланс", callback_data: "menu_balance" },
+        { text: tr(lang, 3), callback_data: "menu_tools" },
+        { text: tr(lang, 5), callback_data: "menu_balance" },
       ],
       [{ text: tr(lang, 16), callback_data: "menu_home" }],
     ],
@@ -516,7 +516,7 @@ async function handleMenuCallback(callback, env) {
       "━━━━━━━━━━━━━━━━━━\n\n" +
       `💎 Тариф: ${isUnlimitedUser(env, userId) ? "Unlimited 👑" : premium ? "Premium 💎" : "Free"}\n` +
       `🧰 Активний режим: ${MODE_NAMES[activeMode]}\n` +
-      "🌍 Мова: автоматично\n\n" +
+      ("🌍 " + tr(lang, 9) + ": " + (LANGUAGES[lang] || LANGUAGES.uk) + "\n\n") +
       (unlimited
         ? "⚡ ЛІМІТ ЗАПИТІВ\nБезлімітний доступ активний 👑\n\n"
         : "⚡ ЛІМІТ ЗАПИТІВ\n" +
