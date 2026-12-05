@@ -125,15 +125,17 @@ async function handleTelegramUpdate(update, env) {
   }
 
   if (userText === "/help") {
-    await sendTelegramMessage(env, chatId,
-      "🤖 Як користуватися NEXAI\n\nПросто надішли повідомлення — я відповім тією ж мовою. У меню AI-інструментів доступні спеціальні режими та генератор фото.\n\n/start або /menu — головне меню\n/balance — залишок запитів\n/myid — мій Telegram ID\n/reset — очистити контекст діалогу\n/help — допомога",
-      mainMenuKeyboard());
+    await ensureUser(env.DB, telegramUserId);
+    const helpUser = await getUser(env.DB, telegramUserId);
+    const helpLang = LANGUAGES[helpUser?.language] ? helpUser.language : "uk";
+    await sendTelegramMessage(env, chatId, tr(helpLang, 19), mainMenuKeyboard(helpLang));
     return;
   }
 
   if (userText === "/balance") {
     await ensureUser(env.DB, telegramUserId);
     const user = await getUser(env.DB, telegramUserId);
+    const lang = LANGUAGES[user?.language] ? user.language : "uk";
     const premium = hasPremiumAccess(user);
     const unlimited = isUnlimitedUser(env, telegramUserId);
     await sendTelegramMessage(env, chatId,
@@ -151,10 +153,11 @@ async function handleTelegramUpdate(update, env) {
     await setPendingImageAction(env.DB, telegramUserId, null);
     const current = await getUser(env.DB, telegramUserId);
     const currentMode = parseStoredChat(current?.chat_history).mode;
+    const resetLang = LANGUAGES[current?.language] ? current.language : "uk";
     await env.DB.prepare(
       "UPDATE users SET chat_history = ?, updated_at = datetime('now') WHERE telegram_user_id = ?"
     ).bind(JSON.stringify({ mode: currentMode, messages: [] }), String(telegramUserId)).run();
-    await sendTelegramMessage(env, chatId, "🧹 Контекст очищено. Можемо почати нову розмову.", mainMenuKeyboard());
+    await sendTelegramMessage(env, chatId, tr(resetLang, 20), mainMenuKeyboard(resetLang));
     return;
   }
 
