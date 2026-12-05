@@ -19,11 +19,11 @@ Photo search and photo editing are not included.
 
 This repository is a working MVP, not a finished paid service. Before accepting paying users, complete and test:
 
-1. Payment integration and subscription lifecycle (purchase, renewal, cancellation, refunds, failed payments).
-2. Server-side entitlement checks and credit top-ups.
-3. Admin controls for users, balances, plans, and support.
-4. Rate limits, abuse protection, duplicate Telegram update handling, and operational alerts.
-5. Privacy policy, terms of service, data retention/deletion process, and support contact.
+1. End-to-end test of Telegram Stars invoices, pre-checkout validation, successful payments, renewals, cancellation, refunds, and duplicate webhook delivery.
+2. Review and test server-side Premium entitlements and credit top-ups.
+3. Configure and test admin-only refund controls and a real support contact.
+4. Add rate limits, abuse protection, duplicate Telegram update handling, and operational alerts.
+5. Publish final privacy policy, terms of service, data retention/deletion process, and a real support contact.
 6. Load, failure, and billing tests; verify current Cloudflare model availability, quotas, and costs.
 7. Remove test data and verify that no personal IDs, tokens, or private configuration are included in the repository.
 
