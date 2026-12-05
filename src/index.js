@@ -1,7 +1,5 @@
 const SYSTEM_PROMPT = "You are a polished multilingual AI assistant. Reply in the same language as the latest user message. Format answers beautifully for Telegram using Markdown: **bold** important points and headings, *italic* sparingly, short paragraphs, clean bullet lists when useful, and code blocks for code. Make section headings SHORT AND IN UPPERCASE. Avoid excessive emojis, decorative asterisks, and huge walls of text. Be accurate and concise. If unsure, say so. Never claim actions you cannot perform.";
 const START_CREDITS = 15;
-// Add the two approved Telegram user IDs here to grant unlimited access.
-const UNLIMITED_USER_IDS = ["6290343063", "873376838"];
 const MAX_TELEGRAM_MESSAGE = 3900;
 const MODEL = "@cf/google/gemma-4-26b-a4b-it";
 const IMAGE_MODEL = "@cf/black-forest-labs/flux-2-klein-4b";
@@ -128,7 +126,7 @@ async function handleTelegramUpdate(update, env) {
   }
 
   await ensureUser(env.DB, telegramUserId);
-  const unlimited = UNLIMITED_USER_IDS.includes(String(telegramUserId));
+  const unlimited = isUnlimitedUser(env, telegramUserId);
   const reservation = unlimited
     ? await env.DB.prepare("SELECT credits, chat_history FROM users WHERE telegram_user_id = ?").bind(String(telegramUserId)).all()
     : await env.DB.prepare(
@@ -344,6 +342,14 @@ function mainMenuKeyboard() {
   };
 }
 
+function isUnlimitedUser(env, telegramUserId) {
+  const configuredIds = String(env.UNLIMITED_USER_IDS || "")
+    .split(",")
+    .map(id => id.trim())
+    .filter(Boolean);
+  return configuredIds.includes(String(telegramUserId));
+}
+
 function usageBar(remaining, total) {
   const filled = Math.max(0, Math.min(10, Math.round((remaining / total) * 10)));
   return "▰".repeat(filled) + "▱".repeat(10 - filled);
@@ -443,7 +449,7 @@ async function handleMenuCallback(callback, env) {
 
   if (action === "menu_profile") {
     const activeMode = parseStoredChat(user?.chat_history).mode;
-    const unlimited = UNLIMITED_USER_IDS.includes(String(userId));
+    const unlimited = isUnlimitedUser(env, userId);
     const used = Math.max(0, START_CREDITS - credits);
     const progress = usageBar(credits, START_CREDITS);
     const profileText =
