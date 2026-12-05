@@ -1,4 +1,5 @@
 import { validatePreCheckout, resolveSuccessfulPaymentProduct, wasPaymentInserted } from "./payment-logic.js";
+import { LANGUAGES, tr, languageKeyboard } from "./i18n.js";
 
 const SYSTEM_PROMPT = "You are a polished multilingual AI assistant. Reply in the same language as the latest user message. Format answers beautifully for Telegram using Markdown: **bold** important points and headings, *italic* sparingly, short paragraphs, clean bullet lists when useful, and code blocks for code. Make section headings SHORT AND IN UPPERCASE. Avoid excessive emojis, decorative asterisks, and huge walls of text. Be accurate and concise. If unsure, say so. Never claim actions you cannot perform.";
 const START_CREDITS = 15;
@@ -118,7 +119,8 @@ async function handleTelegramUpdate(update, env) {
     await ensureUser(env.DB, telegramUserId);
     await setPendingImageAction(env.DB, telegramUserId, null);
     const user = await getUser(env.DB, telegramUserId);
-    await sendMainMenu(env, chatId, user?.credits ?? START_CREDITS);
+    if (!user?.language || !LANGUAGES[user.language]) { await sendTelegramMessage(env, chatId, tr("en", 0), languageKeyboard()); return; }
+    await sendMainMenu(env, chatId, user?.credits ?? START_CREDITS, user.language);
     return;
   }
 
@@ -364,24 +366,24 @@ async function ensureUser(db, telegramUserId) {
 
 async function getUser(db, telegramUserId) {
   return db.prepare(
-    "SELECT credits, chat_history, premium_until, premium_charge_id, premium_cancelled, terms_accepted_at FROM users WHERE telegram_user_id = ?"
+    "SELECT credits, chat_history, premium_until, premium_charge_id, premium_cancelled, terms_accepted_at, language FROM users WHERE telegram_user_id = ?"
   ).bind(String(telegramUserId)).first();
 }
 
-function mainMenuKeyboard() {
+function mainMenuKeyboard(lang = "uk") {
   return {
     inline_keyboard: [
-      [{ text: "💬 Спілкуватися з AI", callback_data: "menu_chat" }],
-      [{ text: "🧰 AI-інструменти", callback_data: "menu_tools" }],
+      [{ text: tr(lang, 2), callback_data: "menu_chat" }],
+      [{ text: tr(lang, 3), callback_data: "menu_tools" }],
       [
-        { text: "👤 Мій профіль", callback_data: "menu_profile" },
-        { text: "⚡ Мій баланс", callback_data: "menu_balance" },
+        { text: tr(lang, 4), callback_data: "menu_profile" },
+        { text: tr(lang, 5), callback_data: "menu_balance" },
       ],
       [
-        { text: "🧹 Новий діалог", callback_data: "menu_reset" },
-        { text: "💎 Premium", callback_data: "menu_premium" },
+        { text: tr(lang, 6), callback_data: "menu_reset" },
+        { text: tr(lang, 7), callback_data: "menu_premium" },
       ],
-      [{ text: "❓ Допомога", callback_data: "menu_help" }],
+      [{ text: tr(lang, 8), callback_data: "menu_help" }],
     ],
   };
 }
@@ -406,37 +408,30 @@ function profileKeyboard() {
         { text: "🧰 AI-інструменти", callback_data: "menu_tools" },
         { text: "⚡ Баланс", callback_data: "menu_balance" },
       ],
-      [{ text: "↩️ Головне меню", callback_data: "menu_home" }],
+      [{ text: tr(lang, 16), callback_data: "menu_home" }],
     ],
   };
 }
 
-function toolsMenuKeyboard() {
+function toolsMenuKeyboard(lang = "uk") {
   return {
     inline_keyboard: [
-      [{ text: "✍️ Написання текстів", callback_data: "mode_writing" }],
-      [{ text: "🌍 Перекладач", callback_data: "mode_translate" }],
-      [{ text: "💡 Генератор ідей", callback_data: "mode_ideas" }],
-      [{ text: "💻 Програмування", callback_data: "mode_coding" }],
-      [{ text: "📚 Навчання", callback_data: "mode_learning" }],
-      [{ text: "🎨 Генератор фото", callback_data: "image_generate" }],
+      [{ text: tr(lang, 10), callback_data: "mode_writing" }],
+      [{ text: tr(lang, 11), callback_data: "mode_translate" }],
+      [{ text: tr(lang, 12), callback_data: "mode_ideas" }],
+      [{ text: tr(lang, 13), callback_data: "mode_coding" }],
+      [{ text: tr(lang, 14), callback_data: "mode_learning" }],
+      [{ text: tr(lang, 15), callback_data: "image_generate" }],
       [{ text: "💬 Звичайний чат", callback_data: "mode_general" }],
       [{ text: "↩️ Головне меню", callback_data: "menu_home" }],
     ],
   };
 }
 
-function mainMenuText(credits) {
-  return "✨ N E X A I\n" +
-    "Твій персональний AI-простір\n\n" +
-    "Привіт! Я NEXAI — мультимовний AI-помічник. 🌍\n" +
-    "Питай, створюй, перекладай та генеруй ідеї.\n\n" +
-    `⚡ Безкоштовних запитів: ${credits}\n\n` +
-    "Обери дію нижче або просто напиши мені повідомлення.";
-}
+function mainMenuText(credits, lang = "uk") { return tr(lang, 1, { n: credits }); }
 
-async function sendMainMenu(env, chatId, credits) {
-  await sendTelegramMessage(env, chatId, mainMenuText(credits), mainMenuKeyboard());
+async function sendMainMenu(env, chatId, credits, lang = "uk") {
+  await sendTelegramMessage(env, chatId, mainMenuText(credits, lang), mainMenuKeyboard(lang));
 }
 
 async function handleMenuCallback(callback, env) {
@@ -451,6 +446,19 @@ async function handleMenuCallback(callback, env) {
   await ensureUser(env.DB, userId);
   const user = await getUser(env.DB, userId);
   const credits = user?.credits ?? 0;
+  const lang = LANGUAGES[user?.language] ? user.language : "uk";
+
+  if (action.startsWith("language_")) {
+    const selected = action.slice(9);
+    if (!LANGUAGES[selected]) return;
+    await env.DB.prepare("UPDATE users SET language = ?, updated_at = datetime('now') WHERE telegram_user_id = ?").bind(selected, String(userId)).run();
+    await editTelegramMessage(env, chatId, messageId, tr(selected, 21) + "\n\n" + tr(selected, 1, { n: credits }), mainMenuKeyboard(selected));
+    return;
+  }
+  if (action === "menu_language") {
+    await editTelegramMessage(env, chatId, messageId, tr(lang, 0), languageKeyboard());
+    return;
+  }
 
   if (action === "menu_terms") {
     await editTelegramMessage(env, chatId, messageId, TERMS_TEXT,
@@ -460,8 +468,8 @@ async function handleMenuCallback(callback, env) {
 
   if (action === "menu_tools") {
     await editTelegramMessage(env, chatId, messageId,
-      "🧰 AI-інструменти\n\nОбери режим — він збережеться для наступних повідомлень.",
-      toolsMenuKeyboard());
+      tr(lang, 17),
+      toolsMenuKeyboard(lang));
     return;
   }
 
@@ -488,12 +496,12 @@ async function handleMenuCallback(callback, env) {
 
 
   if (action === "menu_home") {
-    await editTelegramMessage(env, chatId, messageId, mainMenuText(credits), mainMenuKeyboard());
+    await editTelegramMessage(env, chatId, messageId, mainMenuText(credits, lang), mainMenuKeyboard(lang));
     return;
   }
 
   if (action === "menu_chat") {
-    await editTelegramMessage(env, chatId, messageId, "💬 Режим чату активовано!\n\nНапиши своє запитання — я відповім тією ж мовою.");
+    await editTelegramMessage(env, chatId, messageId, tr(lang, 18));
     return;
   }
 
@@ -515,7 +523,7 @@ async function handleMenuCallback(callback, env) {
           `${progress} ${credits}/${START_CREDITS}\n` +
           `Використано: ${used} із ${START_CREDITS}\n\n`) +
       "Твій AI-простір завжди під рукою ✨";
-    await editTelegramMessage(env, chatId, messageId, profileText, profileKeyboard());
+    await editTelegramMessage(env, chatId, messageId, profileText, { inline_keyboard: [[{ text: tr(lang, 9), callback_data: "menu_language" }], ...profileKeyboard().inline_keyboard] });
     return;
   }
 
@@ -533,7 +541,7 @@ async function handleMenuCallback(callback, env) {
     await env.DB.prepare(
       "UPDATE users SET chat_history = ?, updated_at = datetime('now') WHERE telegram_user_id = ?"
     ).bind(JSON.stringify({ mode: current.mode, messages: [] }), String(userId)).run();
-    await editTelegramMessage(env, chatId, messageId, "🧹 Історію діалогу очищено. Режим роботи збережено.");
+    await editTelegramMessage(env, chatId, messageId, tr(lang, 20));
     return;
   }
 
@@ -557,12 +565,12 @@ async function handleMenuCallback(callback, env) {
 
   if (action === "menu_help") {
     await editTelegramMessage(env, chatId, messageId,
-      "❓ Допомога\n\nНадсилай повідомлення звичайним текстом — NEXAI відповість тією ж мовою.\n/start або /menu — головне меню\n/reset — очистити історію\n/balance — баланс запитів\n/terms — умови\n/paysupport — підтримка\n/cancelpremium — скасувати автопродовження.");
+      tr(lang, 19));
     return;
   }
 
   if (messageId) {
-    await editTelegramMessage(env, chatId, messageId, "Обери потрібну дію в меню.", mainMenuKeyboard());
+    await editTelegramMessage(env, chatId, messageId, tr(lang, 16), mainMenuKeyboard(lang));
   }
 }
 
