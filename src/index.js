@@ -1,5 +1,5 @@
 import { validatePreCheckout, resolveSuccessfulPaymentProduct, wasPaymentInserted } from "./payment-logic.js";
-import { LANGUAGES, tr, languageKeyboard } from "./i18n.js";
+import { LANGUAGES, tr, bill, languageKeyboard } from "./i18n.js";
 
 const SYSTEM_PROMPT = "You are a polished multilingual AI assistant. Reply in the same language as the latest user message. Format answers beautifully for Telegram using Markdown: **bold** important points and headings, *italic* sparingly, short paragraphs, clean bullet lists when useful, and code blocks for code. Make section headings SHORT AND IN UPPERCASE. Avoid excessive emojis, decorative asterisks, and huge walls of text. Be accurate and concise. If unsure, say so. Never claim actions you cannot perform.";
 const START_CREDITS = 15;
@@ -23,7 +23,7 @@ const CREDIT_PACKS = {
   credits_100: { title: "100 запитів", description: "Пакет із 100 додаткових AI-запитів NEXAI", amount: 99, credits: 100 },
   credits_500: { title: "500 запитів", description: "Пакет із 500 додаткових AI-запитів NEXAI", amount: 399, credits: 500 },
 };
-const TERMS_TEXT = "📄 УМОВИ КОРИСТУВАННЯ NEXAI\n\n1. NEXAI надає доступ до AI-функцій у цифровому форматі.\n2. Free включає 15 початкових запитів. Premium коштує 299 ⭐ за 30 днів і автоматично поновлюється кожні 30 днів, доки автопродовження не скасовано.\n3. Пакети 100 і 500 запитів є разовими покупками та не мають строку дії, якщо не зазначено інше.\n4. Оплата цифрових послуг здійснюється Telegram Stars (XTR). Після успішної оплати доступ надається автоматично.\n5. Користувач може скасувати автопродовження командою /cancelpremium. Уже оплачений період залишиться активним до дати завершення.\n6. Не можна використовувати сервіс для незаконної діяльності або порушення прав інших осіб. AI-відповіді можуть містити помилки; перевіряйте важливу інформацію.\n7. З питань оплати та повернення коштів використовуйте /paysupport. Повернення розглядаються відповідно до правил Telegram і застосовного законодавства.\n8. Продовжуючи оплату, користувач підтверджує згоду з цими умовами.\n\nПолітика конфіденційності: NEXAI зберігає Telegram ID, баланс запитів та історію діалогу для роботи сервісу. Не надсилайте паролі, платіжні реквізити чи інші секрети. Для запитів щодо даних зверніться через /paysupport.";
+const TERMS_TEXT = "📄 NEXAI — УМОВИ КОРИСТУВАННЯ\n\nFree включає 15 початкових запитів. Premium — 299 ⭐ за 30 днів з автоматичним поновленням. Пакети 100 і 500 запитів — разові покупки. Оплата здійснюється Telegram Stars (XTR). Скасувати автопродовження можна командою /cancelpremium. З питань оплати та повернення коштів: /paysupport. Не надсилайте паролі чи платіжні секрети.";
 
 const MODE_NAMES = {
   general: "💬 Звичайний чат", writing: "✍️ Написання текстів",
@@ -607,9 +607,9 @@ async function showPricing(env, chatId, messageId, user) {
   await editTelegramMessage(env, chatId, messageId,
     "💎 NEXAI — ТАРИФИ\n\n👑 Premium — 299 ⭐ / 30 днів\nБезлімітний доступ до AI-чату та генератора фото. Автоматичне поновлення кожні 30 днів.\n\n⚡ 100 запитів — 99 ⭐\n⚡ 500 запитів — 399 ⭐\n\nПакети запитів — разова покупка." + premiumLine,
     { inline_keyboard: [
-      [{ text: "👑 Premium — 299 ⭐ / 30 днів", callback_data: "buy_premium" }],
-      [{ text: "⚡ 100 запитів — 99 ⭐", callback_data: "buy_credits_100" }],
-      [{ text: "⚡ 500 запитів — 399 ⭐", callback_data: "buy_credits_500" }],
+      [{ text: bill(user?.language, "pricing").split("\n")[2], callback_data: "buy_premium" }],
+      [{ text: bill(user?.language, "pricing").split("\n")[6], callback_data: "buy_credits_100" }],
+      [{ text: bill(user?.language, "pricing").split("\n")[7], callback_data: "buy_credits_500" }],
       [{ text: "📄 Умови", callback_data: "menu_terms" }],
       [{ text: "↩️ Головне меню", callback_data: "menu_home" }],
     ] });
@@ -651,7 +651,7 @@ async function createPurchase(env, chatId, userId, action) {
   } catch (error) {
     await env.DB.prepare("UPDATE payment_orders SET status = 'failed' WHERE payload = ?").bind(payload).run();
     console.error("NEXAI invoice creation failed:", error?.stack || error);
-    await sendTelegramMessage(env, chatId, "Не вдалося створити рахунок. Спробуй ще раз пізніше або звернися до /paysupport.");
+    await sendTelegramMessage(env, chatId, bill(user?.language, "failed"));
   }
 }
 
@@ -691,7 +691,7 @@ async function handleSuccessfulPayment(message, env) {
   const product = resolveSuccessfulPaymentProduct(order, prior, payment, userId);
   if (!product) {
     console.error("NEXAI payment rejected: unknown or mismatched invoice", { userId, payload });
-    await sendTelegramMessage(env, message.chat.id, "Не вдалося автоматично підтвердити замовлення. Звернися до /paysupport та вкажи час оплати.");
+    const payer = await getUser(env.DB, userId);\n    await sendTelegramMessage(env, message.chat.id, bill(payer?.language, "unknown"));
     return;
   }
 
@@ -725,7 +725,7 @@ async function handleSuccessfulPayment(message, env) {
         : `🎉 Оплату отримано! На твій баланс додано ${credits} запитів.\n\nПеревір баланс командою /balance.`);
   } catch (error) {
     console.error("NEXAI payment fulfillment failed:", error?.stack || error);
-    await sendTelegramMessage(env, message.chat.id, "Оплату отримано, але виникла затримка із зарахуванням. Не сплачуй повторно — звернися до /paysupport.");
+    const payer = await getUser(env.DB, userId);\n    await sendTelegramMessage(env, message.chat.id, bill(payer?.language, "delay"));
     throw error;
   }
 }
