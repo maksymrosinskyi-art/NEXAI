@@ -605,7 +605,7 @@ async function showPricing(env, chatId, messageId, user) {
     ? `\n\n💎 Premium активний до ${formatDate(user.premium_until)}.`
     : "";
   await editTelegramMessage(env, chatId, messageId,
-    "💎 NEXAI — ТАРИФИ\n\n👑 Premium — 299 ⭐ / 30 днів\nБезлімітний доступ до AI-чату та генератора фото. Автоматичне поновлення кожні 30 днів.\n\n⚡ 100 запитів — 99 ⭐\n⚡ 500 запитів — 399 ⭐\n\nПакети запитів — разова покупка." + premiumLine,
+    bill(user?.language, "pricing") + premiumLine,
     { inline_keyboard: [
       [{ text: bill(user?.language, "pricing").split("\n")[2], callback_data: "buy_premium" }],
       [{ text: bill(user?.language, "pricing").split("\n")[6], callback_data: "buy_credits_100" }],
