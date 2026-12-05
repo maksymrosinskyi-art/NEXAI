@@ -1,3 +1,5 @@
+import { validatePreCheckout, resolveSuccessfulPaymentProduct, wasPaymentInserted } from "./payment-logic.js";
+
 const SYSTEM_PROMPT = "You are a polished multilingual AI assistant. Reply in the same language as the latest user message. Format answers beautifully for Telegram using Markdown: **bold** important points and headings, *italic* sparingly, short paragraphs, clean bullet lists when useful, and code blocks for code. Make section headings SHORT AND IN UPPERCASE. Avoid excessive emojis, decorative asterisks, and huge walls of text. Be accurate and concise. If unsure, say so. Never claim actions you cannot perform.";
 const START_CREDITS = 15;
 const MAX_TELEGRAM_MESSAGE = 3900;
@@ -648,9 +650,7 @@ async function handlePreCheckout(query, env) {
   const order = await env.DB.prepare(
     "SELECT user_id, product, amount, status FROM payment_orders WHERE payload = ?"
   ).bind(String(query.invoice_payload || "")).first();
-  if (order && order.status === "pending" &&
-      String(order.user_id) === String(query.from?.id) &&
-      query.currency === "XTR" && Number(query.total_amount) === Number(order.amount)) {
+  if (validatePreCheckout(order, query)) {
     ok = true;
     errorMessage = undefined;
   }
@@ -671,18 +671,14 @@ async function handleSuccessfulPayment(message, env) {
     "SELECT user_id, product, amount FROM payment_orders WHERE payload = ?"
   ).bind(payload).first();
 
-  let product = order?.product;
-  let expectedAmount = order?.amount;
+  let prior = null;
   if (!order && payment.is_recurring) {
-    const prior = await env.DB.prepare(
+    prior = await env.DB.prepare(
       "SELECT product, amount FROM payment_ledger WHERE payload = ? AND user_id = ? ORDER BY created_at ASC LIMIT 1"
     ).bind(payload, String(userId)).first();
-    product = prior?.product;
-    expectedAmount = prior?.amount;
   }
-  if (!product || String(order?.user_id ?? userId) !== String(userId) ||
-      Number(expectedAmount) !== Number(payment.total_amount) ||
-      (product !== "premium" && !order)) {
+  const product = resolveSuccessfulPaymentProduct(order, prior, payment, userId);
+  if (!product) {
     console.error("NEXAI payment rejected: unknown or mismatched invoice", { userId, payload });
     await sendTelegramMessage(env, message.chat.id, "Не вдалося автоматично підтвердити замовлення. Звернися до /paysupport та вкажи час оплати.");
     return;
@@ -694,7 +690,7 @@ async function handleSuccessfulPayment(message, env) {
     ? new Date(payment.subscription_expiration_date * 1000).toISOString().replace("T", " ").replace(".000Z", "")
     : null;
   try {
-    await env.DB.batch([
+    const batchResults = await env.DB.batch([
       env.DB.prepare(
         "INSERT OR IGNORE INTO payment_ledger (charge_id, payload, user_id, product, amount, credits, expiration_at, applied, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, 0, datetime('now'))"
       ).bind(chargeId, payload, String(userId), product, Number(payment.total_amount), credits, expiresAt),
@@ -708,6 +704,10 @@ async function handleSuccessfulPayment(message, env) {
         "UPDATE payment_orders SET status = 'paid', charge_id = ?, paid_at = datetime('now') WHERE payload = ? AND status = 'pending'"
       ).bind(chargeId, payload),
     ]);
+    if (!wasPaymentInserted(batchResults)) {
+      console.log("NEXAI duplicate payment update ignored:", chargeId);
+      return;
+    }
     await sendTelegramMessage(env, message.chat.id,
       product === "premium"
         ? `🎉 Оплату Premium отримано!\nБезлімітний доступ активовано до ${formatDate(expiresAt || new Date(Date.now() + 30 * 86400000).toISOString())}.\n\nСкасувати автопродовження можна командою /cancelpremium.`
@@ -756,7 +756,7 @@ async function refundPaymentCommand(env, chatId, userId, command) {
     return;
   }
   const payment = await env.DB.prepare(
-    "SELECT user_id, product, credits, refunded FROM payment_ledger WHERE charge_id = ?"
+    "SELECT user_id, product, credits, expiration_at, refunded FROM payment_ledger WHERE charge_id = ?"
   ).bind(chargeId).first();
   if (!payment || payment.refunded) {
     await sendTelegramMessage(env, chatId, "Платіж не знайдено або його вже повернуто.");
@@ -769,8 +769,8 @@ async function refundPaymentCommand(env, chatId, userId, command) {
     });
     await env.DB.batch([
       env.DB.prepare("UPDATE payment_ledger SET refunded = 1 WHERE charge_id = ? AND refunded = 0").bind(chargeId),
-      env.DB.prepare("UPDATE users SET credits = MAX(0, credits - ?), premium_until = CASE WHEN ? = 'premium' THEN datetime('now') ELSE premium_until END, updated_at = datetime('now') WHERE telegram_user_id = ?")
-        .bind(payment.credits || 0, payment.product, String(payment.user_id)),
+      env.DB.prepare("UPDATE users SET credits = MAX(0, credits - ?), premium_until = CASE WHEN ? = 'premium' AND premium_until <= ? THEN datetime('now') ELSE premium_until END, updated_at = datetime('now') WHERE telegram_user_id = ?")
+        .bind(payment.credits || 0, payment.product, payment.expiration_at || "0000-00-00 00:00:00", String(payment.user_id)),
     ]);
     await sendTelegramMessage(env, chatId, "Повернення платежу виконано.");
   } catch (error) {
