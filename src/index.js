@@ -13,6 +13,15 @@ const MODE_PROMPTS = {
   learning: "РЕЖИМ: НАВЧАННЯ. Пояснюй складні теми просто й послідовно, використовуй приклади та аналогії."
 };
 
+
+const PREMIUM_PRICE = 299;
+const PREMIUM_PERIOD_SECONDS = 2592000;
+const CREDIT_PACKS = {
+  credits_100: { title: "100 запитів", description: "Пакет із 100 додаткових AI-запитів NEXAI", amount: 99, credits: 100 },
+  credits_500: { title: "500 запитів", description: "Пакет із 500 додаткових AI-запитів NEXAI", amount: 399, credits: 500 },
+};
+const TERMS_TEXT = "📄 УМОВИ КОРИСТУВАННЯ NEXAI\n\n1. NEXAI надає доступ до AI-функцій у цифровому форматі.\n2. Free включає 15 початкових запитів. Premium коштує 299 ⭐ за 30 днів і автоматично поновлюється кожні 30 днів, доки автопродовження не скасовано.\n3. Пакети 100 і 500 запитів є разовими покупками та не мають строку дії, якщо не зазначено інше.\n4. Оплата цифрових послуг здійснюється Telegram Stars (XTR). Після успішної оплати доступ надається автоматично.\n5. Користувач може скасувати автопродовження командою /cancelpremium. Уже оплачений період залишиться активним до дати завершення.\n6. Не можна використовувати сервіс для незаконної діяльності або порушення прав інших осіб. AI-відповіді можуть містити помилки; перевіряйте важливу інформацію.\n7. З питань оплати та повернення коштів використовуйте /paysupport. Повернення розглядаються відповідно до правил Telegram і застосовного законодавства.\n8. Продовжуючи оплату, користувач підтверджує згоду з цими умовами.\n\nПолітика конфіденційності: NEXAI зберігає Telegram ID, баланс запитів та історію діалогу для роботи сервісу. Не надсилайте паролі, платіжні реквізити чи інші секрети. Для запитів щодо даних зверніться через /paysupport.";
+
 const MODE_NAMES = {
   general: "💬 Звичайний чат", writing: "✍️ Написання текстів",
   translate: "🌍 Перекладач", ideas: "💡 Генератор ідей",
@@ -54,6 +63,14 @@ export default {
 };
 
 async function handleTelegramUpdate(update, env) {
+  if (update?.pre_checkout_query) {
+    await handlePreCheckout(update.pre_checkout_query, env);
+    return;
+  }
+  if (update?.message?.successful_payment) {
+    await handleSuccessfulPayment(update.message, env);
+    return;
+  }
   if (update?.callback_query) {
     await handleMenuCallback(update.callback_query, env);
     return;
@@ -72,6 +89,23 @@ async function handleTelegramUpdate(update, env) {
     return;
   }
   if (!userText) return;
+
+  if (userText === "/terms") {
+    await sendTelegramMessage(env, chatId, TERMS_TEXT);
+    return;
+  }
+  if (userText === "/paysupport") {
+    await sendTelegramMessage(env, chatId, supportText(env));
+    return;
+  }
+  if (userText === "/cancelpremium") {
+    await cancelPremium(env, chatId, telegramUserId);
+    return;
+  }
+  if (userText.startsWith("/refund")) {
+    await refundPaymentCommand(env, chatId, telegramUserId, userText);
+    return;
+  }
 
   if (userText === "/myid") {
     await sendTelegramMessage(env, chatId, `🆔 Твій Telegram ID: ${telegramUserId}\n\nНадішли цей номер адміністратору NEXAI, щоб отримати безлімітний доступ.`);
@@ -96,8 +130,11 @@ async function handleTelegramUpdate(update, env) {
   if (userText === "/balance") {
     await ensureUser(env.DB, telegramUserId);
     const user = await getUser(env.DB, telegramUserId);
+    const premium = hasPremiumAccess(user);
     await sendTelegramMessage(env, chatId,
-      `⚡ Твій баланс: ${user?.credits ?? 0} безкоштовних запитів.`,
+      premium
+        ? `💎 Premium активний до ${formatDate(user.premium_until)}. Автопродовження: ${user.premium_cancelled ? "вимкнене" : "увімкнене"}.`
+        : `⚡ Твій баланс: ${user?.credits ?? 0} запитів.`,
       mainMenuKeyboard());
     return;
   }
@@ -126,7 +163,8 @@ async function handleTelegramUpdate(update, env) {
   }
 
   await ensureUser(env.DB, telegramUserId);
-  const unlimited = isUnlimitedUser(env, telegramUserId);
+  const account = await getUser(env.DB, telegramUserId);
+  const unlimited = isUnlimitedUser(env, telegramUserId) || hasPremiumAccess(account);
   const reservation = unlimited
     ? await env.DB.prepare("SELECT credits, chat_history FROM users WHERE telegram_user_id = ?").bind(String(telegramUserId)).all()
     : await env.DB.prepare(
@@ -195,7 +233,8 @@ async function setPendingImageAction(db, telegramUserId, pendingImageAction) {
 
 async function processImageRequest(env, chatId, telegramUserId, prompt) {
   await ensureUser(env.DB, telegramUserId);
-  const unlimited = isUnlimitedUser(env, telegramUserId);
+  const account = await getUser(env.DB, telegramUserId);
+  const unlimited = isUnlimitedUser(env, telegramUserId) || hasPremiumAccess(account);
   let charged = false;
   if (!unlimited) {
     const debit = await env.DB.prepare(
@@ -320,7 +359,7 @@ async function ensureUser(db, telegramUserId) {
 
 async function getUser(db, telegramUserId) {
   return db.prepare(
-    "SELECT credits, chat_history FROM users WHERE telegram_user_id = ?"
+    "SELECT credits, chat_history, premium_until, premium_charge_id, premium_cancelled, terms_accepted_at FROM users WHERE telegram_user_id = ?"
   ).bind(String(telegramUserId)).first();
 }
 
@@ -408,6 +447,12 @@ async function handleMenuCallback(callback, env) {
   const user = await getUser(env.DB, userId);
   const credits = user?.credits ?? 0;
 
+  if (action === "menu_terms") {
+    await editTelegramMessage(env, chatId, messageId, TERMS_TEXT,
+      { inline_keyboard: [[{ text: "↩️ До тарифів", callback_data: "menu_premium" }]] });
+    return;
+  }
+
   if (action === "menu_tools") {
     await editTelegramMessage(env, chatId, messageId,
       "🧰 AI-інструменти\n\nОбери режим — він збережеться для наступних повідомлень.",
@@ -449,13 +494,14 @@ async function handleMenuCallback(callback, env) {
 
   if (action === "menu_profile") {
     const activeMode = parseStoredChat(user?.chat_history).mode;
-    const unlimited = isUnlimitedUser(env, userId);
+    const premium = hasPremiumAccess(user);
+    const unlimited = isUnlimitedUser(env, userId) || premium;
     const used = Math.max(0, START_CREDITS - credits);
     const progress = usageBar(credits, START_CREDITS);
     const profileText =
       "👤 ПРОФІЛЬ NEXAI\n" +
       "━━━━━━━━━━━━━━━━━━\n\n" +
-      `💎 Тариф: ${unlimited ? "Unlimited 👑" : "Free"}\n` +
+      `💎 Тариф: ${isUnlimitedUser(env, userId) ? "Unlimited 👑" : premium ? "Premium 💎" : "Free"}\n` +
       `🧰 Активний режим: ${MODE_NAMES[activeMode]}\n` +
       "🌍 Мова: автоматично\n\n" +
       (unlimited
@@ -469,10 +515,11 @@ async function handleMenuCallback(callback, env) {
   }
 
   if (action === "menu_balance") {
-    const unlimited = isUnlimitedUser(env, userId);
+    const premium = hasPremiumAccess(user);
+    const unlimited = isUnlimitedUser(env, userId) || premium;
     await editTelegramMessage(env, chatId, messageId, unlimited
-      ? "👑 У тебе активний безлімітний доступ до NEXAI!"
-      : `⚡ На твоєму балансі ${credits} безкоштовних запитів.`);
+      ? (premium ? `💎 Premium активний до ${formatDate(user.premium_until)}.\nАвтопродовження: ${user.premium_cancelled ? "вимкнене" : "увімкнене"}.` : "👑 У тебе активний безлімітний доступ до NEXAI!")
+      : `⚡ На твоєму балансі ${credits} запитів.`);
     return;
   }
 
@@ -486,20 +533,258 @@ async function handleMenuCallback(callback, env) {
   }
 
   if (action === "menu_premium") {
-    await editTelegramMessage(env, chatId, messageId,
-      "💎 NEXAI Premium\n\nПлатні тарифи ще готуються. Зараз ти можеш користуватися безкоштовними запитами. Ми повідомимо, коли Premium буде доступний.");
+    await showPricing(env, chatId, messageId, user);
+    return;
+  }
+
+  if (action === "terms_accept") {
+    await env.DB.prepare("UPDATE users SET terms_accepted_at = datetime('now'), updated_at = datetime('now') WHERE telegram_user_id = ?")
+      .bind(String(userId)).run();
+    const refreshed = await getUser(env.DB, userId);
+    await showPricing(env, chatId, messageId, refreshed);
+    return;
+  }
+
+  if (action === "buy_premium" || action === "buy_credits_100" || action === "buy_credits_500") {
+    await createPurchase(env, chatId, userId, action);
     return;
   }
 
   if (action === "menu_help") {
     await editTelegramMessage(env, chatId, messageId,
-      "❓ Допомога\n\nНадсилай повідомлення звичайним текстом — NEXAI відповість тією ж мовою.\n/start або /menu — головне меню\n/reset — очистити історію\n/balance — баланс запитів.");
+      "❓ Допомога\n\nНадсилай повідомлення звичайним текстом — NEXAI відповість тією ж мовою.\n/start або /menu — головне меню\n/reset — очистити історію\n/balance — баланс запитів\n/terms — умови\n/paysupport — підтримка\n/cancelpremium — скасувати автопродовження.");
     return;
   }
 
   if (messageId) {
     await editTelegramMessage(env, chatId, messageId, "Обери потрібну дію в меню.", mainMenuKeyboard());
   }
+}
+
+
+function hasPremiumAccess(user) {
+  return Boolean(user?.premium_until && Date.parse(user.premium_until.replace(" ", "T") + (user.premium_until.includes("Z") ? "" : "Z")) > Date.now());
+}
+
+function formatDate(value) {
+  if (!value) return "—";
+  const date = new Date(value.includes("Z") ? value : value.replace(" ", "T") + "Z");
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleString("uk-UA", { dateStyle: "medium", timeStyle: "short", timeZone: "UTC" }) + " UTC";
+}
+
+function supportText(env) {
+  const contact = String(env.SUPPORT_USERNAME || "").replace(/^@/, "");
+  return "🛟 ПІДТРИМКА NEXAI\n\nЯкщо виникла проблема з оплатою, надішли повідомлення з описом покупки та приблизним часом транзакції." +
+    (contact ? `\n\nКонтакт підтримки: @${contact}` : "\n\nКонтакт підтримки буде додано найближчим часом.");
+}
+
+async function showPricing(env, chatId, messageId, user) {
+  if (!user?.terms_accepted_at) {
+    await editTelegramMessage(env, chatId, messageId,
+      TERMS_TEXT + "\n\nНатискаючи кнопку нижче, ти підтверджуєш згоду з умовами.",
+      { inline_keyboard: [[{ text: "✅ Приймаю умови", callback_data: "terms_accept" }]] });
+    return;
+  }
+  const premiumLine = hasPremiumAccess(user)
+    ? `\n\n💎 Premium активний до ${formatDate(user.premium_until)}.`
+    : "";
+  await editTelegramMessage(env, chatId, messageId,
+    "💎 NEXAI — ТАРИФИ\n\n👑 Premium — 299 ⭐ / 30 днів\nБезлімітний доступ до AI-чату та генератора фото. Автоматичне поновлення кожні 30 днів.\n\n⚡ 100 запитів — 99 ⭐\n⚡ 500 запитів — 399 ⭐\n\nПакети запитів — разова покупка." + premiumLine,
+    { inline_keyboard: [
+      [{ text: "👑 Premium — 299 ⭐ / 30 днів", callback_data: "buy_premium" }],
+      [{ text: "⚡ 100 запитів — 99 ⭐", callback_data: "buy_credits_100" }],
+      [{ text: "⚡ 500 запитів — 399 ⭐", callback_data: "buy_credits_500" }],
+      [{ text: "📄 Умови", callback_data: "menu_terms" }],
+      [{ text: "↩️ Головне меню", callback_data: "menu_home" }],
+    ] });
+}
+
+async function createPurchase(env, chatId, userId, action) {
+  const user = await getUser(env.DB, userId);
+  if (!user?.terms_accepted_at) {
+    await sendTelegramMessage(env, chatId, "Спочатку переглянь та прийми умови через меню 💎 Premium.");
+    return;
+  }
+  const product = action === "buy_premium" ? "premium" : action.slice(4);
+  const pack = CREDIT_PACKS[product];
+  const title = product === "premium" ? "NEXAI Premium" : pack.title;
+  const description = product === "premium"
+    ? "Безлімітний доступ до NEXAI на 30 днів з автоматичним поновленням"
+    : pack.description;
+  const amount = product === "premium" ? PREMIUM_PRICE : pack.amount;
+  const payload = "nexai_" + crypto.randomUUID().replace(/-/g, "");
+  await env.DB.prepare(
+    "INSERT INTO payment_orders (payload, user_id, product, amount, status, created_at) VALUES (?, ?, ?, ?, 'pending', datetime('now'))"
+  ).bind(payload, String(userId), product, amount).run();
+
+  const invoice = {
+    title,
+    description,
+    payload,
+    provider_token: "",
+    currency: "XTR",
+    prices: [{ label: title, amount }],
+  };
+  if (product === "premium") invoice.subscription_period = PREMIUM_PERIOD_SECONDS;
+
+  try {
+    const link = await telegramApi(env, "createInvoiceLink", invoice);
+    await sendTelegramMessage(env, chatId,
+      `🧾 Замовлення: ${title}\n💫 Вартість: ${amount} ⭐\n\nНатисни кнопку нижче, щоб перейти до оплати в Telegram.`,
+      { inline_keyboard: [[{ text: `Оплатити ${amount} ⭐`, url: link }], [{ text: "↩️ До тарифів", callback_data: "menu_premium" }]] });
+  } catch (error) {
+    await env.DB.prepare("UPDATE payment_orders SET status = 'failed' WHERE payload = ?").bind(payload).run();
+    console.error("NEXAI invoice creation failed:", error?.stack || error);
+    await sendTelegramMessage(env, chatId, "Не вдалося створити рахунок. Спробуй ще раз пізніше або звернися до /paysupport.");
+  }
+}
+
+async function handlePreCheckout(query, env) {
+  let ok = false;
+  let errorMessage = "Замовлення не знайдено або воно вже недійсне. Створи нове замовлення в меню Premium.";
+  const order = await env.DB.prepare(
+    "SELECT user_id, product, amount, status FROM payment_orders WHERE payload = ?"
+  ).bind(String(query.invoice_payload || "")).first();
+  if (order && order.status === "pending" &&
+      String(order.user_id) === String(query.from?.id) &&
+      query.currency === "XTR" && Number(query.total_amount) === Number(order.amount)) {
+    ok = true;
+    errorMessage = undefined;
+  }
+  await telegramApi(env, "answerPreCheckoutQuery", {
+    pre_checkout_query_id: query.id,
+    ok,
+    ...(errorMessage ? { error_message: errorMessage } : {}),
+  });
+}
+
+async function handleSuccessfulPayment(message, env) {
+  const payment = message.successful_payment;
+  const userId = message.from?.id;
+  const payload = String(payment.invoice_payload || "");
+  if (!userId || payment.currency !== "XTR" || !payment.telegram_payment_charge_id) return;
+  await ensureUser(env.DB, userId);
+  const order = await env.DB.prepare(
+    "SELECT user_id, product, amount FROM payment_orders WHERE payload = ?"
+  ).bind(payload).first();
+
+  let product = order?.product;
+  let expectedAmount = order?.amount;
+  if (!order && payment.is_recurring) {
+    const prior = await env.DB.prepare(
+      "SELECT product, amount FROM payment_ledger WHERE payload = ? AND user_id = ? ORDER BY created_at ASC LIMIT 1"
+    ).bind(payload, String(userId)).first();
+    product = prior?.product;
+    expectedAmount = prior?.amount;
+  }
+  if (!product || String(order?.user_id ?? userId) !== String(userId) ||
+      Number(expectedAmount) !== Number(payment.total_amount) ||
+      (product !== "premium" && !order)) {
+    console.error("NEXAI payment rejected: unknown or mismatched invoice", { userId, payload });
+    await sendTelegramMessage(env, message.chat.id, "Не вдалося автоматично підтвердити замовлення. Звернися до /paysupport та вкажи час оплати.");
+    return;
+  }
+
+  const chargeId = payment.telegram_payment_charge_id;
+  const credits = product === "credits_100" ? 100 : product === "credits_500" ? 500 : 0;
+  const expiresAt = payment.subscription_expiration_date
+    ? new Date(payment.subscription_expiration_date * 1000).toISOString().replace("T", " ").replace(".000Z", "")
+    : null;
+  try {
+    await env.DB.batch([
+      env.DB.prepare(
+        "INSERT OR IGNORE INTO payment_ledger (charge_id, payload, user_id, product, amount, credits, expiration_at, applied, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, 0, datetime('now'))"
+      ).bind(chargeId, payload, String(userId), product, Number(payment.total_amount), credits, expiresAt),
+      env.DB.prepare(
+        "UPDATE users SET credits = credits + ?, premium_until = CASE WHEN ? = 'premium' THEN COALESCE(?, datetime('now', '+30 days')) ELSE premium_until END, premium_charge_id = CASE WHEN ? = 'premium' AND ? = 1 THEN ? ELSE premium_charge_id END, premium_cancelled = CASE WHEN ? = 'premium' THEN 0 ELSE premium_cancelled END, updated_at = datetime('now') WHERE telegram_user_id = ? AND EXISTS (SELECT 1 FROM payment_ledger WHERE charge_id = ? AND applied = 0)"
+      ).bind(credits, product, expiresAt, product, payment.is_first_recurring ? 1 : 0, chargeId, product, String(userId), chargeId),
+      env.DB.prepare(
+        "UPDATE payment_ledger SET applied = 1 WHERE charge_id = ? AND applied = 0"
+      ).bind(chargeId),
+      env.DB.prepare(
+        "UPDATE payment_orders SET status = 'paid', charge_id = ?, paid_at = datetime('now') WHERE payload = ? AND status = 'pending'"
+      ).bind(chargeId, payload),
+    ]);
+    await sendTelegramMessage(env, message.chat.id,
+      product === "premium"
+        ? `🎉 Оплату Premium отримано!\nБезлімітний доступ активовано до ${formatDate(expiresAt || new Date(Date.now() + 30 * 86400000).toISOString())}.\n\nСкасувати автопродовження можна командою /cancelpremium.`
+        : `🎉 Оплату отримано! На твій баланс додано ${credits} запитів.\n\nПеревір баланс командою /balance.`);
+  } catch (error) {
+    console.error("NEXAI payment fulfillment failed:", error?.stack || error);
+    await sendTelegramMessage(env, message.chat.id, "Оплату отримано, але виникла затримка із зарахуванням. Не сплачуй повторно — звернися до /paysupport.");
+    throw error;
+  }
+}
+
+async function cancelPremium(env, chatId, userId) {
+  const user = await getUser(env.DB, userId);
+  if (!user?.premium_charge_id || !hasPremiumAccess(user)) {
+    await sendTelegramMessage(env, chatId, "У тебе немає активної Premium-підписки для скасування.");
+    return;
+  }
+  if (user.premium_cancelled) {
+    await sendTelegramMessage(env, chatId, `Автопродовження вже вимкнене. Premium залишиться активним до ${formatDate(user.premium_until)}.`);
+    return;
+  }
+  try {
+    await telegramApi(env, "editUserStarSubscription", {
+      user_id: Number(userId),
+      telegram_payment_charge_id: user.premium_charge_id,
+      is_canceled: true,
+    });
+    await env.DB.prepare("UPDATE users SET premium_cancelled = 1, updated_at = datetime('now') WHERE telegram_user_id = ?")
+      .bind(String(userId)).run();
+    await sendTelegramMessage(env, chatId, `Автопродовження скасовано. Premium залишиться активним до ${formatDate(user.premium_until)}.`);
+  } catch (error) {
+    console.error("NEXAI subscription cancellation failed:", error?.stack || error);
+    await sendTelegramMessage(env, chatId, "Не вдалося скасувати автопродовження автоматично. Звернися до /paysupport.");
+  }
+}
+
+async function refundPaymentCommand(env, chatId, userId, command) {
+  const admins = String(env.ADMIN_USER_IDS || "").split(/[;,\\s]+/).filter(Boolean);
+  if (!admins.includes(String(userId))) {
+    await sendTelegramMessage(env, chatId, "Команда недоступна.");
+    return;
+  }
+  const chargeId = command.split(/\\s+/)[1];
+  if (!chargeId) {
+    await sendTelegramMessage(env, chatId, "Формат: /refund TELEGRAM_PAYMENT_CHARGE_ID");
+    return;
+  }
+  const payment = await env.DB.prepare(
+    "SELECT user_id, product, credits, refunded FROM payment_ledger WHERE charge_id = ?"
+  ).bind(chargeId).first();
+  if (!payment || payment.refunded) {
+    await sendTelegramMessage(env, chatId, "Платіж не знайдено або його вже повернуто.");
+    return;
+  }
+  try {
+    await telegramApi(env, "refundStarPayment", {
+      user_id: Number(payment.user_id),
+      telegram_payment_charge_id: chargeId,
+    });
+    await env.DB.batch([
+      env.DB.prepare("UPDATE payment_ledger SET refunded = 1 WHERE charge_id = ? AND refunded = 0").bind(chargeId),
+      env.DB.prepare("UPDATE users SET credits = MAX(0, credits - ?), premium_until = CASE WHEN ? = 'premium' THEN datetime('now') ELSE premium_until END, updated_at = datetime('now') WHERE telegram_user_id = ?")
+        .bind(payment.credits || 0, payment.product, String(payment.user_id)),
+    ]);
+    await sendTelegramMessage(env, chatId, "Повернення платежу виконано.");
+  } catch (error) {
+    console.error("NEXAI refund failed:", error?.stack || error);
+    await sendTelegramMessage(env, chatId, "Не вдалося повернути платіж. Перевір charge ID та баланс Stars бота.");
+  }
+}
+
+async function telegramApi(env, method, body) {
+  const response = await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/${method}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const result = await response.json();
+  if (!response.ok || !result.ok) throw new Error(`Telegram ${method} failed: ${result.description || response.status}`);
+  return result.result;
 }
 
 async function editTelegramMessage(env, chatId, messageId, text, replyMarkup = null) {
