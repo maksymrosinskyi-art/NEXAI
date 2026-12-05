@@ -742,12 +742,12 @@ async function cancelPremium(env, chatId, userId) {
 }
 
 async function refundPaymentCommand(env, chatId, userId, command) {
-  const admins = String(env.ADMIN_USER_IDS || "").split(/[;,\\s]+/).filter(Boolean);
+  const admins = String(env.ADMIN_USER_IDS || "").split(/[;,\s]+/).filter(Boolean);
   if (!admins.includes(String(userId))) {
     await sendTelegramMessage(env, chatId, "Команда недоступна.");
     return;
   }
-  const chargeId = command.split(/\\s+/)[1];
+  const chargeId = command.split(/\s+/)[1];
   if (!chargeId) {
     await sendTelegramMessage(env, chatId, "Формат: /refund TELEGRAM_PAYMENT_CHARGE_ID");
     return;
