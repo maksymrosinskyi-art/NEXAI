@@ -49,6 +49,16 @@ Worker variables:
 - 100 additional requests: 99 XTR (one-time).
 - 500 additional requests: 399 XTR (one-time).
 
+## Payment logic tests
+
+Run the isolated payment-validation regression tests locally with Node.js:
+
+```bash
+node --experimental-default-type=module --test tests/payment-logic.test.mjs
+```
+
+These tests cover pre-checkout ownership/currency/amount validation, successful-payment product validation, recurring Premium renewal lookup, duplicate charge detection, and Premium refund-period logic. They are unit tests only: they do not contact Telegram, modify D1, or replace a Telegram Test Environment end-to-end payment test.
+
 ## Database migration
 Before using the payment features, apply `migrations/0002_payments.sql` to the remote D1 database. In Cloudflare D1 Console, select `nexai-db`, open the Console, paste the migration SQL, and run it once. Do not run it twice because it contains `ALTER TABLE` statements.
 
