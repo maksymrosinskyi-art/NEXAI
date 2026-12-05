@@ -131,10 +131,13 @@ async function handleTelegramUpdate(update, env) {
     await ensureUser(env.DB, telegramUserId);
     const user = await getUser(env.DB, telegramUserId);
     const premium = hasPremiumAccess(user);
+    const unlimited = isUnlimitedUser(env, telegramUserId);
     await sendTelegramMessage(env, chatId,
       premium
         ? `💎 Premium активний до ${formatDate(user.premium_until)}. Автопродовження: ${user.premium_cancelled ? "вимкнене" : "увімкнене"}.`
-        : `⚡ Твій баланс: ${user?.credits ?? 0} запитів.`,
+        : unlimited
+          ? "👑 У тебе активний безлімітний доступ до NEXAI."
+          : `⚡ Твій баланс: ${user?.credits ?? 0} запитів.`,
       mainMenuKeyboard());
     return;
   }
