@@ -195,7 +195,7 @@ async function setPendingImageAction(db, telegramUserId, pendingImageAction) {
 
 async function processImageRequest(env, chatId, telegramUserId, prompt) {
   await ensureUser(env.DB, telegramUserId);
-  const unlimited = UNLIMITED_USER_IDS.includes(String(telegramUserId));
+  const unlimited = isUnlimitedUser(env, telegramUserId);
   let charged = false;
   if (!unlimited) {
     const debit = await env.DB.prepare(
@@ -344,7 +344,7 @@ function mainMenuKeyboard() {
 
 function isUnlimitedUser(env, telegramUserId) {
   const configuredIds = String(env.UNLIMITED_USER_IDS || "")
-    .split(",")
+    .split(/[;,\s]+/)
     .map(id => id.trim())
     .filter(Boolean);
   return configuredIds.includes(String(telegramUserId));
@@ -469,7 +469,7 @@ async function handleMenuCallback(callback, env) {
   }
 
   if (action === "menu_balance") {
-    const unlimited = UNLIMITED_USER_IDS.includes(String(userId));
+    const unlimited = isUnlimitedUser(env, userId);
     await editTelegramMessage(env, chatId, messageId, unlimited
       ? "👑 У тебе активний безлімітний доступ до NEXAI!"
       : `⚡ На твоєму балансі ${credits} безкоштовних запитів.`);
