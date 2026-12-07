@@ -23,7 +23,6 @@ const CREDIT_PACKS = {
   credits_100: { title: "100 запитів", description: "Пакет із 100 додаткових AI-запитів NEXAI", amount: 99, credits: 100 },
   credits_500: { title: "500 запитів", description: "Пакет із 500 додаткових AI-запитів NEXAI", amount: 399, credits: 500 },
 };
-const TERMS_TEXT = "📄 NEXAI — УМОВИ КОРИСТУВАННЯ\n\nFree включає 15 початкових запитів. Premium — 299 ⭐ за 30 днів з автоматичним поновленням. Пакети 100 і 500 запитів — разові покупки. Оплата здійснюється Telegram Stars (XTR). Скасувати автопродовження можна командою /cancelpremium. З питань оплати та повернення коштів: /paysupport. Не надсилайте паролі чи платіжні секрети.";
 
 const MODE_NAMES = {
   general: "💬 Звичайний чат", writing: "✍️ Написання текстів",
@@ -592,8 +591,8 @@ function supportText(env, lang = "uk") {
 async function showPricing(env, chatId, messageId, user) {
   if (!user?.terms_accepted_at) {
     await editTelegramMessage(env, chatId, messageId,
-      TERMS_TEXT + "\n\nНатискаючи кнопку нижче, ти підтверджуєш згоду з умовами.",
-      { inline_keyboard: [[{ text: "✅ Приймаю умови", callback_data: "terms_accept" }]] });
+      ui(user?.language, "terms") + ui(user?.language, "prompt"),
+      { inline_keyboard: [[{ text: ui(user?.language, "agree"), callback_data: "terms_accept" }]] });
     return;
   }
   const premiumLine = hasPremiumAccess(user)
@@ -605,7 +604,7 @@ async function showPricing(env, chatId, messageId, user) {
       [{ text: bill(user?.language, "pricing").split("\n")[2], callback_data: "buy_premium" }],
       [{ text: bill(user?.language, "pricing").split("\n")[5], callback_data: "buy_credits_100" }],
       [{ text: bill(user?.language, "pricing").split("\n")[6], callback_data: "buy_credits_500" }],
-      [{ text: "📄 Умови", callback_data: "menu_terms" }],
+      [{ text: ui(user?.language, "termsBtn"), callback_data: "menu_terms" }],
       [{ text: ui(user?.language, "backMenu"), callback_data: "menu_home" }],
     ] });
 }
