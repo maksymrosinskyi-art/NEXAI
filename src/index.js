@@ -1,5 +1,5 @@
 import { validatePreCheckout, resolveSuccessfulPaymentProduct, wasPaymentInserted } from "./payment-logic.js";
-import { LANGUAGES, tr, bill, languageKeyboard } from "./i18n.js";
+import { LANGUAGES, tr, bill, ui, languageKeyboard } from "./i18n.js";
 
 const SYSTEM_PROMPT = "You are a polished multilingual AI assistant. Reply in the same language as the latest user message. Format answers beautifully for Telegram using Markdown: **bold** important points and headings, *italic* sparingly, short paragraphs, clean bullet lists when useful, and code blocks for code. Make section headings SHORT AND IN UPPERCASE. Avoid excessive emojis, decorative asterisks, and huge walls of text. Be accurate and concise. If unsure, say so. Never claim actions you cannot perform.";
 const START_CREDITS = 15;
@@ -94,11 +94,11 @@ async function handleTelegramUpdate(update, env) {
   if (!userText) return;
 
   if (userText === "/terms") {
-    await sendTelegramMessage(env, chatId, TERMS_TEXT);
+    const termsUser = await getUser(env.DB, telegramUserId);\n    await sendTelegramMessage(env, chatId, ui(termsUser?.language, "terms"));
     return;
   }
   if (userText === "/paysupport") {
-    await sendTelegramMessage(env, chatId, supportText(env));
+    const supportUser = await getUser(env.DB, telegramUserId);\n    await sendTelegramMessage(env, chatId, supportText(env, supportUser?.language));
     return;
   }
   if (userText === "/cancelpremium") {
@@ -618,7 +618,7 @@ async function showPricing(env, chatId, messageId, user) {
 async function createPurchase(env, chatId, userId, action) {
   const user = await getUser(env.DB, userId);
   if (!user?.terms_accepted_at) {
-    await sendTelegramMessage(env, chatId, "Спочатку переглянь та прийми умови через меню 💎 Premium.");
+    await sendTelegramMessage(env, chatId, "${ui(user?.language, "terms")}");
     return;
   }
   const product = action === "buy_premium" ? "premium" : action.slice(4);
