@@ -94,11 +94,13 @@ async function handleTelegramUpdate(update, env) {
   if (!userText) return;
 
   if (userText === "/terms") {
-    const termsUser = await getUser(env.DB, telegramUserId);\n    await sendTelegramMessage(env, chatId, ui(termsUser?.language, "terms"));
+    const termsUser = await getUser(env.DB, telegramUserId);
+    await sendTelegramMessage(env, chatId, ui(termsUser?.language, "terms"));
     return;
   }
   if (userText === "/paysupport") {
-    const supportUser = await getUser(env.DB, telegramUserId);\n    await sendTelegramMessage(env, chatId, supportText(env, supportUser?.language));
+    const supportUser = await getUser(env.DB, telegramUserId);
+    await sendTelegramMessage(env, chatId, supportText(env, supportUser?.language));
     return;
   }
   if (userText === "/cancelpremium") {
@@ -464,8 +466,8 @@ async function handleMenuCallback(callback, env) {
   }
 
   if (action === "menu_terms") {
-    await editTelegramMessage(env, chatId, messageId, TERMS_TEXT,
-      { inline_keyboard: [[{ text: "↩️ До тарифів", callback_data: "menu_premium" }]] });
+    await editTelegramMessage(env, chatId, messageId, ui(lang, "terms"),
+      { inline_keyboard: [[{ text: ui(lang, "backPricing"), callback_data: "menu_premium" }]] });
     return;
   }
 
@@ -514,18 +516,12 @@ async function handleMenuCallback(callback, env) {
     const unlimited = isUnlimitedUser(env, userId) || premium;
     const used = Math.max(0, START_CREDITS - credits);
     const progress = usageBar(credits, START_CREDITS);
-    const profileText =
-      "👤 ПРОФІЛЬ NEXAI\n" +
-      "━━━━━━━━━━━━━━━━━━\n\n" +
-      `💎 Тариф: ${isUnlimitedUser(env, userId) ? "Unlimited 👑" : premium ? "Premium 💎" : "Free"}\n` +
-      `🧰 Активний режим: ${MODE_NAMES[activeMode]}\n` +
-      ("🌍 " + tr(lang, 9) + ": " + (LANGUAGES[lang] || LANGUAGES.uk) + "\n\n") +
-      (unlimited
-        ? "⚡ ЛІМІТ ЗАПИТІВ\nБезлімітний доступ активний 👑\n\n"
-        : "⚡ ЛІМІТ ЗАПИТІВ\n" +
-          `${progress} ${credits}/${START_CREDITS}\n` +
-          `Використано: ${used} із ${START_CREDITS}\n\n`) +
-      "Твій AI-простір завжди під рукою ✨";
+    const profileText = ui(lang, "profile", {
+      plan: isUnlimitedUser(env, userId) ? "Unlimited 👑" : premium ? ui(lang, "premium") : ui(lang, "free"),
+      mode: MODE_NAMES[activeMode],
+      language: LANGUAGES[lang] || LANGUAGES.uk,
+      limit: unlimited ? ui(lang, "unlimited") : ui(lang, "limit", { bar: progress, credits, total: START_CREDITS, used }),
+    });
     await editTelegramMessage(env, chatId, messageId, profileText, { inline_keyboard: [[{ text: tr(lang, 9), callback_data: "menu_language" }], ...profileKeyboard(lang).inline_keyboard] });
     return;
   }
@@ -534,8 +530,8 @@ async function handleMenuCallback(callback, env) {
     const premium = hasPremiumAccess(user);
     const unlimited = isUnlimitedUser(env, userId) || premium;
     await editTelegramMessage(env, chatId, messageId, unlimited
-      ? (premium ? `💎 Premium активний до ${formatDate(user.premium_until)}.\nАвтопродовження: ${user.premium_cancelled ? "вимкнене" : "увімкнене"}.` : "👑 У тебе активний безлімітний доступ до NEXAI!")
-      : `⚡ На твоєму балансі ${credits} запитів.`);
+      ? (premium ? ui(lang, "balancePremium", { date: formatDate(user.premium_until), renewal: ui(lang, user.premium_cancelled ? "off" : "on") }) : ui(lang, "balanceUnlimited"))
+      : ui(lang, "balance", { credits }));
     return;
   }
 
@@ -588,10 +584,9 @@ function formatDate(value) {
   return Number.isNaN(date.getTime()) ? value : date.toLocaleString("uk-UA", { dateStyle: "medium", timeStyle: "short", timeZone: "UTC" }) + " UTC";
 }
 
-function supportText(env) {
+function supportText(env, lang = "uk") {
   const contact = String(env.SUPPORT_USERNAME || "").replace(/^@/, "");
-  return "🛟 ПІДТРИМКА NEXAI\n\nЯкщо виникла проблема з оплатою, надішли повідомлення з описом покупки та приблизним часом транзакції." +
-    (contact ? `\n\nКонтакт підтримки: @${contact}` : "\n\nКонтакт підтримки буде додано найближчим часом.");
+  return ui(lang, "support") + (contact ? ui(lang, "contact", { name: contact }) : ui(lang, "noContact"));
 }
 
 async function showPricing(env, chatId, messageId, user) {
@@ -611,14 +606,14 @@ async function showPricing(env, chatId, messageId, user) {
       [{ text: bill(user?.language, "pricing").split("\n")[5], callback_data: "buy_credits_100" }],
       [{ text: bill(user?.language, "pricing").split("\n")[6], callback_data: "buy_credits_500" }],
       [{ text: "📄 Умови", callback_data: "menu_terms" }],
-      [{ text: "↩️ Головне меню", callback_data: "menu_home" }],
+      [{ text: ui(user?.language, "backMenu"), callback_data: "menu_home" }],
     ] });
 }
 
 async function createPurchase(env, chatId, userId, action) {
   const user = await getUser(env.DB, userId);
   if (!user?.terms_accepted_at) {
-    await sendTelegramMessage(env, chatId, "${ui(user?.language, "terms")}");
+    await sendTelegramMessage(env, chatId, ui(user?.language, "terms"));
     return;
   }
   const product = action === "buy_premium" ? "premium" : action.slice(4);
