@@ -138,14 +138,14 @@ async function handleTelegramUpdate(update, env) {
     const user = await getUser(env.DB, telegramUserId);
     const lang = LANGUAGES[user?.language] ? user.language : "uk";
     const premium = hasPremiumAccess(user);
-    const unlimited = isUnlimitedUser(env, telegramUserId);
+    const unlimited = isUnlimitedUser(env, telegramUserId) || premium;
     await sendTelegramMessage(env, chatId,
       premium
-        ? `💎 Premium активний до ${formatDate(user.premium_until)}. Автопродовження: ${user.premium_cancelled ? "вимкнене" : "увімкнене"}.`
+        ? ui(lang, "balancePremium", { date: formatDate(user.premium_until), renewal: ui(lang, user.premium_cancelled ? "off" : "on") })
         : unlimited
-          ? "👑 У тебе активний безлімітний доступ до NEXAI."
-          : `⚡ Твій баланс: ${user?.credits ?? 0} запитів.`,
-      mainMenuKeyboard());
+          ? ui(lang, "balanceUnlimited")
+          : ui(lang, "balance", { credits: user?.credits ?? 0 }),
+      mainMenuKeyboard(lang));
     return;
   }
 
